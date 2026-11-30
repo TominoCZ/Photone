@@ -60,13 +60,18 @@ STRENGTH = {"developed": 1.0, "sensor": 1.0}
 MIDDLE = 0.25
 # The noise of the cameras measured, by ISO: a per unit of ISO (the light's grain) and b at
 # each ISO (the dark's: the spread of cap-on frames, squared), in the raw file's numbers.
-# From /data/projects/Denoiser (pure_noise/, calibrate_v2.py), 2026-11-19, as Neuro has them.
+# From Neuro's research/denoise (calibrate_v2.py), 2026-11-19, as Neuro has them.
 # ponytail: a camera is known by its sensor's size, which rawpy gives; its name it does not.
 KNOWN = {
     (4688, 7028): (0.002175, {100: 4.8, 400: 7.1, 800: 15.4, 1600: 35.2, 3200: 140.7,
                               6400: 316.5, 12800: 1114.4, 25600: 4255.4, 51200: 17217.3}),
     (4660, 6984): (0.0054, {100: 19.8, 200: 19.8, 400: 35.2, 800: 55.0, 1600: 140.7,
                             3200: 430.8, 6400: 1373.8, 12800: 5495.1, 25600: 21980.4}),
+    # Nikon D5100: Neuro's nikon-d5100-dark set (PLAN.md §4.55), a off 122 photos, b of its dark.
+    # ponytail: measured at ISO 400 only (all the owner's D5100 raws are 400 or 500), so every
+    # ISO is told b 19.5; a D5100 at high ISO needs its b measured there. (A camera with the
+    # same sensor and size, likely the D7000, would be told the D5100's noise too.)
+    (3280, 4948): (0.00511, {400: 19.5}),
 }
 
 

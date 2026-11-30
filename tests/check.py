@@ -2908,6 +2908,7 @@ def check_denoise() -> None:
     assert numbers["denoise"] == numbers["denoiseColor"] == numbers["denoiseFar"] == 0 and numbers["sharpen"] > 0, "no noise reduction on a denoised file"
     assert edit.uniforms({"denoise": 50.0}, {**info["camera"], "denoised": False}, True, wide=44)["denoise"] > 0
     assert denoise.known((4688, 7028), 12800) == (12800 * 0.002175, 1114.4) and denoise.known((10, 10), 100) is None
+    assert np.allclose(denoise.known((3280, 4948), 400), (400 * 0.00511, 19.5)), "a D5100 (DSC_0223: 4948 x 3280, ISO 400) is told its measured noise"
     a, b = denoise.of_mosaic(rng.normal(500, 10, (640, 960)))  # (flat, noise of 10: all of it is b)
     assert 60 < a * 500 + b < 160, (a, b)
     shipped = denoise.models()["developed"]
