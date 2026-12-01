@@ -22,7 +22,13 @@ fi
 
 echo "Installing Photone: Python, Qt, the raw decoder, and the denoiser's ONNX Runtime with"
 echo "NVIDIA's CUDA libraries. A first install downloads some 2 GB; uv shows each download."
-uv tool install --force --reinstall --python "$(cat "$here/.python-version")" "$here"
+# (`uv tool install` ignores pyproject's [tool.uv]: its find-links, where the rawpy fork's
+# wheels are, are passed by hand, as scripts/build_windows.py does)
+links=()
+for link in $(sed -n 's/^find-links = \[\(.*\)\]/\1/p' "$here/pyproject.toml" | tr -d '",'); do
+  links+=(--find-links "$link")
+done
+uv tool install --force --reinstall --python "$(cat "$here/.python-version")" "${links[@]}" "$here"
 command="$(uv tool dir --bin)/photone"  # in full: a desktop's menu may not have it on its PATH
 echo "Adding Photone to the desktop's menu ..."
 install -Dm644 "$here/photone/ui/icon.svg" "$icon"
