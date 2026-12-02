@@ -69,8 +69,8 @@ QtObject {
         checkpoints: ["M5 17.5 V3 M5 4 H15 L12.5 7.5 L15 11 H5", "#6fcc7c"]
     })
     readonly property int titleSize: 13   // a card's title,
-    readonly property int cardSign: 19    // its icon,
-    readonly property int cardMid: 15     // and where both have their middle: that of a folded card
+    readonly property int cardSign: 23    // its icon,
+    readonly property int cardMid: 14     // and where both have their middle: that of a folded card (its head, Ground.qml: 44 px from y -8)
     // A card's head (Ground.qml) and outline, a very little toward its color (the owner's
     // choice of a trial, 2026-11-18).
     function cardGround(name, part) {

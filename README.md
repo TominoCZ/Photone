@@ -156,3 +156,8 @@ What it uses keeps its own license: Qt and PySide6 (LGPL-3.0), LibRaw (LGPL-2.1 
 through rawpy (MIT), NumPy (BSD-3-Clause), and the Noto Sans typeface that ships with it
 ([SIL Open Font License](photone/ui/fonts/OFL.txt)). The Windows build carries these as separate
 files, with their license texts beside them.
+
+The lens names of [photone/lens_ids.txt](photone/lens_ids.txt), for raw files that keep their lens
+only as a number, are copied from [ExifTool](https://exiftool.org) by Phil Harvey, whose Nikon list
+is kept in step with Robert Rottmerhusen's. That file stays under ExifTool's terms, the same as
+Perl's (the Artistic License or the GPL), not under Photone's MIT License.

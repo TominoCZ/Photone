@@ -2246,6 +2246,30 @@ def check_about() -> None:
         made = photo_file(Path(folder), "a.arw", 1)
         told = library.about(made)
         assert told["file"] == "a.arw" and told["folder"] == folder and told["size"].endswith(("MB", "kB")) and told["taken"], told
+    # The headers of formats that keep them elsewhere: a CR3's in its CMT1 and CMT2 boxes, a
+    # RAF's in the JPEG it carries, an ORF's under Olympus's own magic number.
+    def tiff(magic: bytes, tags: dict) -> bytes:  # little-endian, one directory: texts and shorts
+        data, entries = b"", b""
+        for tag, value in sorted(tags.items()):
+            if isinstance(value, int):
+                entries += struct.pack("<HHI4s", tag, 3, 1, struct.pack("<H", value))
+            else:
+                text = value.encode() + b"\0"
+                entries += struct.pack("<HHII", tag, 2, len(text), 8 + 2 + 12 * len(tags) + 4 + len(data))
+                data += text
+        return b"II" + magic + struct.pack("<IH", 8, len(tags)) + entries + b"\0\0\0\0" + data
+    camera = {0x10f: "Canon", 0x110: "Canon EOS R7"}
+    exposure = {0x8827: 400, 0x9003: "2022:06:26 10:46:04"}
+    jpeg = b"\xff\xd8\xff\xe1" + struct.pack(">H", 8 + 40) + b"Exif\0\0" + tiff(b"*\0", {**camera, **exposure})
+    for name, body in (
+            ("a.cr3", b"\0\0\0\x18ftypcrx " + bytes(12) + b"\0\0\0\0CMT1" + tiff(b"*\0", camera)
+             + b"\0\0\0\0CMT2" + tiff(b"*\0", exposure)),
+            ("a.raf", b"FUJIFILMCCD-RAW ".ljust(84, b"\0") + struct.pack(">I", 100) + bytes(12) + jpeg),
+            ("a.orf", tiff(b"RO", {**camera, **exposure}))):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / name).write_bytes(body)
+            told = library.about(Path(folder) / name)
+            assert told.get("camera") == "Canon EOS R7" and told.get("iso") == "ISO 400" and told["taken"].startswith("26 June 2022"), (name, told)
     sample = os.environ.get("PHOTONE_SAMPLE")
     if sample:
         told = library.about(Path(sample))
@@ -2260,6 +2284,7 @@ def check_camera_names() -> None:
                           ("SONY ILCE-1", "Sony Alpha 1"), ("SONY ILCA-99M2", "Sony Alpha 99 II"),
                           ("SONY DSC-RX100M7", "Sony RX100 VII"), ("SONY ZV-E10", "Sony ZV-E10"),
                           ("NIKON CORPORATION NIKON Z 6_2", "Nikon Z 6II"), ("NIKON D850", "Nikon D850"),
+                          ("OLYMPUS IMAGING CORP. E-450", "Olympus E-450"),
                           ("Canon EOS R6", "Canon EOS R6"), ("FUJIFILM X-T4", "Fujifilm X-T4"), ("", "")):
         assert library.camera_name(written) == sold, (written, library.camera_name(written))
 
@@ -2272,6 +2297,31 @@ def check_lens_names() -> None:
                                   ("Canon EF-S 55-250mm f/4-5.6 IS STM", "Canon EOS 250D", "Canon EF-S 55-250mm f/4-5.6 IS STM"),
                                   ("E 18-50mm F2.8 A999", "Sony Alpha 6700", "E 18-50mm F2.8 A999"), ("", "", "")):
         assert library.lens_name(written, camera) == sold, (written, library.lens_name(written, camera))
+    assert library.lens_name("LUMIX S 24-105/F4") == "LUMIX S 24-105mm F4"
+
+
+def check_lens_ids() -> None:
+    """Lenses that files keep only as numbers in their maker notes, named by lens_ids.txt
+    (library._maker_lens): Nikon's scrambled lens data (bytes from a D300S), Canon's numbers
+    shared by several lenses, and a whole Pentax file read by `about`. Garbage names nothing."""
+    notes = {0x98: (bytes.fromhex("303230345234ca8c20868e6e8bc463fd196e5bf3"), 0), 0x83: (b"\x0e", 0),
+             0x1d: (b"6100953\0", 0), 0xa7: (bytes.fromhex("000084b8"), 0)}
+    key = library._nikon_key(notes, ">", "NIKON D300S")
+    assert key == "A0 40 2D 74 2C 3C BB 0E" and library._one_of("nikon", key) == "AF-S DX Nikkor 18-140mm f/3.5-5.6G ED VR", key
+    def canon(number: int, short: float, long: float) -> str:
+        return library._one_of("canon", str(number), lambda low, high: abs(low - short) <= 0.9 and abs(high - long) <= 0.9)
+    assert canon(150, 18, 35) == "Sigma 18-35mm f/1.8 DC HSM | A", canon(150, 18, 35)
+    assert canon(137, 24, 70) == "Sigma 24-70mm f/2.8 IF EX DG HSM or Tamron SP 24-70mm f/2.8 Di VC USD"
+    assert library._lens_ids()["olympus"]["0 31 00"] == "Olympus Zuiko Digital ED 12-60mm F2.8-4.0 SWD"
+    # A PEF: IFD0 (maker at 56, EXIF at 38) -> EXIF (notes at 64) -> notes "AOC\0II", 0x3f = 7 243.
+    pentax = (b"II*\0" + struct.pack("<IH", 8, 2) + struct.pack("<HHII", 0x10f, 2, 8, 56) + struct.pack("<HHII", 0x8769, 4, 1, 38)
+              + bytes(4) + struct.pack("<H", 1) + struct.pack("<HHII", 0x927c, 7, 24, 64) + bytes(4) + b"PENTAX\0\0"
+              + b"AOC\0II" + struct.pack("<H", 1) + struct.pack("<HHI4s", 0x3f, 1, 2, bytes([7, 243, 0, 0])) + bytes(4))
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "a.pef").write_bytes(pentax)
+        assert library.about(Path(folder) / "a.pef").get("lens") == "smc PENTAX-DA 70mm F2.4 Limited", library.about(Path(folder) / "a.pef")
+        (Path(folder) / "a.pef").write_bytes(pentax.replace(struct.pack("<HHI", 0x3f, 1, 2), struct.pack("<HHI", 0x3f, 0xffff, 0xffffffff)))
+        assert "lens" not in library.about(Path(folder) / "a.pef")
 
 
 def check_painted() -> None:
@@ -2580,6 +2630,15 @@ def check_library_rests() -> None:
         assert shown.model.named[rows[4]["thumb"]] == [4] and shown.model.pathed[rows[2]["path"]] == 2
         shown.markPhoto(rows[2]["path"], "stars", 3)
         assert shown.marksOf(shown.model.rows[2]["path"])["stars"] == 3 and shown.marksOf("/nowhere.jpg") == {}
+        # A photo the grid's filter leaves out (a denoised copy with no stars beside its
+        # 3-star original in the filmstrip) still has marks there, and takes them.
+        other = shown.model.rows[1]["path"]
+        shown.setFilter("stars", 3)
+        assert other not in shown.model.pathed and shown.marksOf(other).get("stars") == 0, "a photo outside the filter has no marks for the filmstrip"
+        shown.markPhoto(other, "flag", 1)
+        assert shown.marksOf(other)["flag"] == 1, "a photo outside the filter cannot be marked from the filmstrip"
+        shown.markPhoto(other, "flag", 1)
+        shown.setFilter("stars", 0)
         assert all(shown.model.data(shown.model.index(n), Qt.ItemDataRole.UserRole + 3) for n in range(6)), "a thumbnail made is one the grid is told of"
         shown.close()
         shown.makers.shutdown(wait=True)  # (one may still be writing into the folder that is about to go)
@@ -3378,6 +3437,7 @@ def main() -> None:
     check_about()
     check_camera_names()
     check_lens_names()
+    check_lens_ids()
     check_fresh()
     check_start()
     check_light()

@@ -9,6 +9,7 @@ tests/check.py. `Library` is what the interface talks to.
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -73,24 +74,31 @@ def _tiff(file, start: int) -> dict:
     TIFF files, and a JPEG's EXIF block is one): 0x10f maker, 0x110 model, 0x112 orientation,
     0x132 and 0x9003 date and 0x9204 exposure compensation (in stops), the latter two in the
     EXIF directory that 0x8769 points to; and from there what `about` tells: 0x829a shutter
-    (seconds), 0x829d aperture, 0x8827 ISO, 0x920a focal length (mm), 0xa434 lens."""
+    (seconds), 0x829d aperture, 0x8827 ISO, 0x920a focal length (mm), 0xa434 lens; 0x17
+    Panasonic's ISO, and 0x95 the lens in Canon's maker notes (a plain directory there, which
+    0x927c points to), where those formats leave the EXIF ones out. Of 0x927c, and of 0x2e
+    (the JPEG a Panasonic RW2 carries), where they are: (start, order, place in the file)."""
     file.seek(start)
     head = file.read(8)
     order = {b"II": "<", b"MM": ">"}.get(head[:2])
-    if order is None or struct.unpack(order + "H", head[2:4])[0] not in (42, 85):  # 85: Panasonic
+    # 85: Panasonic's; 0x4f52, 0x5352: Olympus's ("IIRO", "IIRS", "MMOR")
+    if order is None or struct.unpack(order + "H", head[2:4])[0] not in (42, 85, 0x4f52, 0x5352):
         return {}
-    found, todo = {}, [struct.unpack(order + "I", head[4:8])[0]]
-    for _ in range(4):  # the first directory and the EXIF one; never round in circles
+    found, todo = {}, [(struct.unpack(order + "I", head[4:8])[0], False)]
+    for _ in range(4):  # the first directory, the EXIF one, Canon's notes; never round in circles
         if not todo:
             break
-        file.seek(start + todo.pop())
+        place, notes = todo.pop()
+        file.seek(start + place)
         count = struct.unpack(order + "H", file.read(2))[0]
         entries = file.read(12 * min(count, 200))
         for at in range(0, len(entries) - 11, 12):
             tag, kind, length, value = struct.unpack(order + "HHI4s", entries[at:at + 12])
-            if tag == 0x8769:
-                todo.append(struct.unpack(order + "I", value)[0])
-            else:
+            if tag == 0x927c and found.get(0x10f, "").startswith("Canon") and not notes:
+                todo.append((struct.unpack(order + "I", value)[0], True))
+            if tag == 0x8769 and not notes:
+                todo.append((struct.unpack(order + "I", value)[0], False))
+            elif not notes or tag == 0x95:  # (of the notes, only the lens: their tags are Canon's)
                 found.update(_entry(file, start, order, entries[at:at + 12]))
     return found
 
@@ -99,9 +107,11 @@ def _entry(file, start: int, order: str, entry: bytes) -> dict:
     """What one entry of a TIFF directory says, if it is one of those wanted: {tag: value}."""
     tag, kind, length, value = struct.unpack(order + "HHI4s", entry)
     where = start + struct.unpack(order + "I", value)[0]  # of what does not fit in the entry
-    if tag in (0x112, 0x8827) and kind == 3:
+    if tag in (0x927c, 0x2e):
+        return {tag: (start, order, where)}
+    if tag in (0x112, 0x8827, 0x17) and kind == 3:
         return {tag: struct.unpack(order + "H", value[:2])[0]}
-    if tag in (0x10f, 0x110, 0x132, 0x9003, 0xa434) and kind == 2 and length < 200:
+    if tag in (0x10f, 0x110, 0x132, 0x9003, 0xa434, 0x95) and kind == 2 and length < 200:
         return {tag: _text(file, where, value, length)}
     if tag in (0x9204, 0x829a, 0x829d, 0x920a) and kind in (5, 10) and length == 1:
         return {tag: _fraction(file, where, order, kind == 10)}
@@ -129,23 +139,49 @@ def _text(file, where: int, value: bytes, length: int) -> str:
     return text.split(b"\0")[0].decode("ascii", "replace").strip()
 
 
-def _exif_start(file) -> int | None:
-    """Where the TIFF header lies: at the start of most raw files, in the EXIF block of a JPEG."""
-    head = file.read(4)
+def _starts(file) -> list[int]:
+    """Where the TIFF headers lie: at the start of most raw files; in the EXIF block of a JPEG,
+    and of the JPEG a Fujifilm RAF carries (where it is, at byte 84); in a Canon CR3, in the
+    CMT1 box (the first directory) and the CMT2 box (the EXIF one), near its start."""
+    head = file.read(16)
     if head[:2] in (b"II", b"MM"):
-        return 0
+        return [0]
+    if head[4:12] == b"ftypcrx ":
+        file.seek(0)
+        top = file.read(1 << 16)
+        return [at + 4 for at in (top.find(b"CMT1"), top.find(b"CMT2")) if at >= 0]
+    base = 0
+    if head[:8] == b"FUJIFILM":
+        file.seek(84)
+        base = struct.unpack(">I", file.read(4))[0]
+        file.seek(base)
+        head = file.read(2)
     if head[:2] != b"\xff\xd8":
-        return None
-    at = 2
+        return []
+    return _jpeg_exif(file, base)
+
+
+def _jpeg_exif(file, base: int) -> list[int]:
+    """Where the TIFF header of the EXIF block lies in the JPEG at `base`: [] if it has none."""
+    at = base + 2
     for _ in range(40):  # a JPEG's blocks, until the EXIF one
         file.seek(at)
         block = file.read(10)
         if len(block) < 10 or block[0] != 0xff or block[1] == 0xda:
-            return None
+            return []
         if block[1] == 0xe1 and block[4:10] == b"Exif\0\0":
-            return at + 10
+            return [at + 10]
         at += 2 + struct.unpack(">H", block[2:4])[0]
-    return None
+    return []
+
+
+def _header(photo: Path) -> dict:
+    """The tags `_tiff` reads, from every TIFF header the file has (`_starts`); {} if none."""
+    tags = {}
+    with contextlib.suppress(OSError, struct.error), photo.open("rb") as file:
+        for start in _starts(file):
+            tags |= _tiff(file, start)
+    return tags
 
 
 def describe(photo: Path) -> dict:
@@ -153,15 +189,8 @@ def describe(photo: Path) -> dict:
     exposure compensation (`bias`, in stops, which only the catalog still asks for, for edits
     kept when the exposure started from it; 0 where none is given), read from the file's own
     header: no decoding, well under a millisecond. Where the header is of a kind not
-    read here (Canon CR3, Fujifilm RAF), or says nothing, the date is the file's and the
-    camera unknown."""
-    tags = {}
-    try:
-        with photo.open("rb") as file:
-            start = _exif_start(file)
-            tags = _tiff(file, start) if start is not None else {}
-    except (OSError, struct.error):
-        pass
+    read here, or says nothing, the date is the file's and the camera unknown."""
+    tags = _header(photo)
     taken = None
     for tag in (0x9003, 0x132):
         try:
@@ -197,8 +226,10 @@ def camera_name(written: str) -> str:
     rx = re.fullmatch(r"DSC-(RX\d+[A-Z]*?)(?:M(\d))?", model) if maker == "Sony" else None
     if rx:
         model = rx[1] + (f" {ROMAN.get(rx[2], rx[2])}" if rx[2] else "")
+    # (The company's own name, written after the maker's: "OLYMPUS IMAGING CORP. E-450".)
+    model = re.sub(r"^(CORPORATION|IMAGING CORP\.|OPTICAL CO\.,LTD)\s+", "", model)
     if maker == "Nikon":
-        model = model.removeprefix("CORPORATION ").removeprefix("NIKON ")
+        model = model.removeprefix("NIKON ")
         model = re.sub(r"_(\d)$", lambda m: ROMAN.get(m[1], m[1]), model)
     return f"{maker} {model}".strip()
 
@@ -220,15 +251,189 @@ TAMRON = {
 
 def lens_name(written: str, camera: str = "") -> str:
     """A lens as it is sold, from what its photos carry: Tamron's product codes by the lens's
-    name, and Sony's own lenses (FE ..., E ... on a Sony) with the maker in front.
+    name, Sony's own lenses (FE ..., E ... on a Sony) with the maker in front, and Panasonic's
+    "24-105/F4" as "24-105mm F4" (as ExifTool does).
     ponytail: a table of Tamron's mirrorless lenses; an unknown code stays as written. The
     upgrade is lensfun's database once it knows them (it did not, 2026-11-18)."""
+    written = re.sub(r"(\d)/F", r"\1mm F", written)
     code = re.search(r"\b([AB]\d{3})\b", written)
     if code and code[1] in TAMRON:
         return f"Tamron {TAMRON[code[1]]}"
     if not code and camera.startswith("Sony") and re.match(r"(FE|E) \d", written):
         return f"Sony {written}"
     return written
+
+
+# ---- lenses that files name only in their maker notes ----------------------------------------
+# Nikon F, Pentax, Olympus and older Canon raw files give the lens as an ID number in the
+# camera maker's own directory (0x927c), not as a name. The names are ExifTool's, in
+# lens_ids.txt (see its head for their credit and license); the readers follow ExifTool's.
+
+SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 13: 4}  # bytes, by kind
+
+
+@functools.cache
+def _lens_ids() -> dict[str, dict[str, str]]:
+    """lens_ids.txt as {table: {ID: name}}."""
+    tables = {}
+    for line in (Path(__file__).parent / "lens_ids.txt").read_text("utf-8").splitlines():
+        if line and not line.startswith("#"):
+            table, key, name = line.split("\t")
+            tables.setdefault(table, {})[key] = name
+    return tables
+
+
+def _notes(file, base: int, order: str, place: int, wanted) -> dict:
+    """The tags `wanted` of the maker-note directory at `place`, whose offsets count from
+    `base`: {tag: (value, place)}, at most 32 kB each. Counts and sizes are bounded."""
+    file.seek(place)
+    count = struct.unpack(order + "H", file.read(2))[0]
+    entries = file.read(12 * min(count, 400))
+    found = {}
+    for at in range(0, len(entries) - 11, 12):
+        tag, kind, length, value = struct.unpack(order + "HHI4s", entries[at:at + 12])
+        if tag in wanted:
+            size, where = SIZES.get(kind, 1) * min(length, 4096), base + struct.unpack(
+                order + "I", value)[0]
+            if size > 4:
+                file.seek(where)
+                value = file.read(size)
+            found[tag] = (value[:size], where)
+    return found
+
+
+def _one_of(table: str, key: str, fits=None) -> str:
+    """The lens of `key` in a table of lens_ids.txt; of several that share it (".1", ".2"
+    after the key), those whose focal range in mm `fits(short, long)`, joined by "or" if more
+    than one does, as ExifTool does. "" where the key is unknown."""
+    ids = _lens_ids()[table]
+    names = [ids[key]] if key in ids else []
+    if f"{key}.1" not in ids:
+        return names[0] if names else ""
+    names = [re.sub(" or .*", "", n) for n in names]
+    names += [ids[f"{key}.{i}"] for i in range(1, 50) if f"{key}.{i}" in ids]
+    ranges = [re.search(r"(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?\s*mm", n) for n in names]
+    good = [n for n, r in zip(names, ranges, strict=True)
+            if fits and r and fits(float(r[1]), float(r[2] or r[1]))]
+    return " or ".join(good or names)
+
+
+def _nikon_key(notes: dict, order: str, model: str) -> str:
+    """ExifTool's key of a Nikon F lens: 7 bytes of the lens data 0x98 (the lens's ID, its
+    stops, focal and aperture ranges and its chip's version) and the lens type 0x83, in hex.
+    Lens data of version 02xx and 08xx is scrambled, by the camera's serial number (0x1d) and
+    shutter count (0xa7)."""
+    data = notes[0x98][0][:0x20]
+    version = data[:4]
+    if version[:2] in (b"02", b"08"):
+        xlat = [bytes.fromhex(_lens_ids()["nikon-xlat"][i]) for i in "01"]
+        serial = notes.get(0x1d, (b"",))[0].split(b"\0")[0].strip()
+        serial = int(serial) if serial.isdigit() else 0x22 if model.endswith("D50") else 0x60
+        key = 0
+        for byte in notes[0xa7][0][:4]:
+            key ^= byte
+        cj, ck, data = xlat[1][key], 0x60, bytearray(data)
+        for i in range(4, len(data)):
+            cj, ck = (cj + xlat[0][serial & 0xff] * ck) & 0xff, (ck + 1) & 0xff
+            data[i] ^= cj
+    at = {b"0100": 6, b"0101": 11, b"0201": 11, b"0202": 11, b"0203": 11, b"0204": 12}.get(
+        bytes(version), 13 if version[:2] == b"08" else None)
+    fields = bytes(data[at:at + 7]) + notes[0x83][0][:1] if at else b""
+    return " ".join(f"{b:02X}" for b in fields) if len(fields) == 8 else ""
+
+
+def _nikon(file, head: bytes, tags: dict) -> str:
+    """A Nikon F lens by its key (`_nikon_key`); else, as ExifTool does, one whose key differs
+    only in the stops (Sigma changes them); else its focal and aperture range, from 0x84
+    ("18-55mm f/3.5-5.6"). (ExifTool's further guesses, which it marks with "?", are left.)"""
+    base = tags[0x927c][2] + 10  # the notes carry a TIFF header of their own
+    file.seek(base)
+    order = {b"II": "<", b"MM": ">"}[file.read(2)]
+    file.seek(base + 4)
+    first = base + struct.unpack(order + "I", file.read(4))[0]
+    notes = _notes(file, base, order, first, (0x1d, 0x83, 0x84, 0x98, 0xa7))
+    key = _nikon_key(notes, order, tags.get(0x110, "")) if 0x98 in notes and 0x83 in notes else ""
+    ids = _lens_ids()["nikon"]
+    alike = sorted(k for k in ids if key and re.fullmatch(f"{key[:3]}..{key[5:]}", k))
+    name = _one_of("nikon", key) if key else ""
+    if name or alike:
+        return name or ids[alike[0]]
+    if 0x84 not in notes:
+        return ""
+    r = struct.unpack(order + "8I", notes[0x84][0][:32])
+    low, high, wide, tele = (r[i] / r[i + 1] if r[i + 1] else 0 for i in range(0, 8, 2))
+    focal = f"{low:g}" if high in (0, low) else f"{low:g}-{high:g}"
+    aperture = f"{wide:g}" if tele in (0, wide) else f"{wide:g}-{tele:g}"
+    return f"{focal}mm f/{aperture}" if low and wide else ""
+
+
+def _pentax(file, head: bytes, tags: dict) -> str:
+    """A Pentax lens by the two numbers of 0x3f; of several, by the focal length."""
+    start, order, at = tags[0x927c]
+    order = {b"II": "<", b"MM": ">"}[head[4:6] if head.startswith(b"AOC") else head[8:10]]
+    notes = (_notes(file, start, order, at + 6, (0x3f,)) if head.startswith(b"AOC")
+             else _notes(file, at, order, at + 10, (0x3f,)))  # ("PENTAX ": from the notes)
+    focal = tags.get(0x920a, 0)
+    one, two = notes[0x3f][0][:2]
+    return _one_of("pentax", f"{one} {two}",
+                   lambda low, high: low - 0.5 <= focal <= high + 0.5 if focal else True)
+
+
+def _olympus(file, head: bytes, tags: dict) -> str:
+    """An Olympus lens by 3 of the 6 numbers of 0x201 in the Equipment directory (0x2010)."""
+    start, order, at = tags[0x927c]
+    if head.startswith(b"OLYMP\0"):  # the oldest: offsets from the file's TIFF header
+        base, place = start, at + 8
+    else:  # "OLYMPUS\0" and "OM SYSTEM\0", with a byte order of their own: from the notes
+        skip = 12 if head.startswith(b"OLYMPUS\0") else 16
+        base, place, order = at, at + skip, {b"II": "<", b"MM": ">"}[head[skip - 4:skip - 2]]
+    equipment = _notes(file, base, order, place, (0x2010,))[0x2010][1]  # (an IFD, or its bytes)
+    kind = _notes(file, base, order, equipment, (0x201,))[0x201][0]
+    name = _lens_ids()["olympus"].get(f"{kind[0]:x} {kind[2]:02x} {kind[3]:02x}", "")
+    return "" if name == "None" else name
+
+
+def _panasonic(file, head: bytes, tags: dict) -> str:
+    """A Panasonic lens: its name, as text, in 0x51."""
+    start, order, at = tags[0x927c]
+    name = _notes(file, start, order, at + 12, (0x51,))[0x51][0]
+    name = name.split(b"\0")[0].decode("ascii", "replace").strip()
+    return "" if name in ("N/A", "NO-LENS") else name
+
+
+def _canon(file, head: bytes, tags: dict) -> str:
+    """A Canon lens by its number, 22 of CameraSettings (0x1); of those that share it, by the
+    focal range there (23 and 24, in units of 25); else that range ("70-300mm").
+    ponytail: ExifTool also weighs the aperture and teleconverters; not done here."""
+    start, order, at = tags[0x927c]
+    settings = _notes(file, start, order, at, (0x1,))[0x1][0]
+    values = struct.unpack(order + f"{len(settings) // 2}H", settings[:len(settings) // 2 * 2])
+    long, short = values[23] / (values[25] or 1), values[24] / (values[25] or 1)
+    name = _one_of("canon", str(values[22]), lambda low, high: abs(low - short) <= 0.9
+                   and abs(high - long) <= 0.9) if values[22] not in (0, 0xffff) else ""
+    focal = f"{short:g}mm" if long in (0, short) else f"{short:g}-{long:g}mm"
+    return name or (focal if short else "")
+
+
+NOTES = ((b"Nikon\0", _nikon), (b"AOC\0", _pentax), (b"PENTAX \0", _pentax),
+         (b"OLYMP", _olympus), (b"OM SYSTEM\0", _olympus), (b"Panasonic\0", _panasonic))
+
+
+def _maker_lens(photo: Path, tags: dict) -> str:
+    """The lens of a file that names it only in its maker notes (Nikon, Pentax, Olympus,
+    Canon CR2, and Panasonic RW2, whose notes are in the JPEG it carries); "" where unknown.
+    The file is untrusted: whatever is wrong in it only leaves the lens out."""
+    with contextlib.suppress(OSError, struct.error, ValueError, IndexError, KeyError), \
+            photo.open("rb") as file:
+        if 0x2e in tags and tags.get(0x10f, "").startswith("Panasonic"):
+            tags = next((_tiff(file, start) for start in _jpeg_exif(file, tags[0x2e][2])), {})
+        file.seek(tags[0x927c][2])
+        head = file.read(16)
+        read = next((read for mark, read in NOTES if head.startswith(mark)), None)
+        if read is None and tags.get(0x10f, "").startswith("Canon"):
+            read = _canon
+        return read(file, head, tags) if read else ""
+    return ""
 
 
 def _shutter(seconds: float) -> str:
@@ -248,18 +453,17 @@ def about(photo: Path) -> dict:
     """What the left panel tells of a photo, as words: its file, folder and size on disk, and
     from its header when it was taken, with what camera and lens, and how it was exposed.
     What the header does not say is left out. (The header only: well under a millisecond.)"""
-    tags = {}
-    with contextlib.suppress(OSError, struct.error), photo.open("rb") as file:
-        start = _exif_start(file)
-        tags = _tiff(file, start) if start is not None else {}
+    tags = _header(photo)
     seen = describe(photo)
-    shutter, aperture, iso, focal = (tags.get(t) for t in (0x829a, 0x829d, 0x8827, 0x920a))
+    shutter, aperture, focal = (tags.get(t) for t in (0x829a, 0x829d, 0x920a))
+    iso = tags.get(0x8827) or tags.get(0x17)
     words = {
         "file": photo.name, "folder": str(photo.parent),
         "size": _bytes(photo.stat().st_size) if photo.exists() else "",
         "taken": _when(time.localtime(seen["taken"])),
         "camera": camera_name(seen["camera"]),
-        "lens": lens_name(tags.get(0xa434, ""), camera_name(seen["camera"])),
+        "lens": lens_name(tags.get(0xa434) or tags.get(0x95) or _maker_lens(photo, tags),
+                          camera_name(seen["camera"])),
         "shutter": _shutter(shutter) if shutter else "",
         "aperture": f"f/{aperture:.1f}".replace(".0", "") if aperture else "",
         "iso": f"ISO {iso}" if iso else "", "focal": f"{focal:.0f} mm" if focal else "",
@@ -529,7 +733,8 @@ class Library(QObject):
         self.catalog, self.cache, self.settings = catalog, cache or thumbs(), settings
         if cache is None:
             self._tidy()
-        self.all: list[dict] = []
+        # (`known`: every photo of the library by its path, shown in the grid or not.)
+        self.all, self.known = [], {}
         self._taken, self._held = {}, False  # the look that was copied, and whether one was
         self._where, self._filter, self._busy = "all", dict(self.NO_FILTER), False
         self.last, self.lasts = "", {}  # (`lasts`: the photo last looked at in each place)
@@ -583,6 +788,7 @@ class Library(QObject):
         self.all = paired(self.catalog.photos() if self.catalog else [], self._said)
         for photo in self.all:
             photo["thumb"] = thumb_name(photo["key"])
+        self.known = {photo["path"]: photo for photo in self.all}
         self._show()
         self._watch()
         if scanning is False:  # a scan is over: the thumbnails there are not yet, in the background
@@ -977,10 +1183,11 @@ class Library(QObject):
     def setEdited(self, path: str, edited: bool) -> None:  # noqa: N802
         """The open photo has an edit now, or none: its mark in the grid and the filmstrip
         says so at once, not when the catalog is next read."""
-        at = self.model.pathed.get(path)
-        if at is not None and self.model.rows[at]["edited"] != edited:
-            self.model.rows[at]["edited"] = edited
-            self.model.touched([at])
+        photo = self.known.get(path)
+        if photo is not None and photo["edited"] != edited:
+            photo["edited"] = edited
+            if path in self.model.pathed:
+                self.model.touched([self.model.pathed[path]])
             self.changed.emit()
 
     @Slot("QVariantList")
@@ -1113,7 +1320,10 @@ class Library(QObject):
     def mark(self, rows: list, what: str, value: int) -> None:
         """Mark the photos at these rows of the grid: `what` is flag, stars or label. Asked
         for what they all have already, it takes the mark away, as the keys of a camera do."""
-        chosen = [self.model.rows[int(r)] for r in rows if 0 <= int(r) < len(self.model.rows)]
+        self._mark([self.model.rows[int(r)] for r in rows if 0 <= int(r) < len(self.model.rows)],
+                   what, value)
+
+    def _mark(self, chosen: list[dict], what: str, value: int) -> None:
         if not (self.catalog and chosen and what in MARKS):
             return
         if all(photo[what] == value for photo in chosen):
@@ -1121,20 +1331,23 @@ class Library(QObject):
         self.catalog.mark([photo["key"] for photo in chosen], what, value)
         for photo in chosen:
             photo[what] = value
-        self.model.touched([int(r) for r in rows])
+        self.model.touched([self.model.pathed[p["path"]] for p in chosen
+                            if p["path"] in self.model.pathed])
         self.changed.emit()
 
     @Slot(str, str, int)
     def markPhoto(self, path: str, what: str, value: int) -> None:  # noqa: N802
-        """The same for one photo by its path: the one open in Edit."""
-        self.mark([self.model.pathed[path]] if path in self.model.pathed else [], what, value)
+        """The same for one photo by its path (the filmstrip's, Edit's keys): any of the
+        library's, also one the grid's place or filter leaves out, as a denoised copy with no
+        stars yet is under a stars filter while the filmstrip shows it beside its original."""
+        self._mark([self.known[path]] if path in self.known else [], what, value)
 
     @Slot(str, result="QVariantMap")
     def marksOf(self, path: str) -> dict:  # noqa: N802
-        """A photo's marks by its path, and whether it is `edited`; empty if it is not on show."""
-        at = self.model.pathed.get(path)
-        return {} if at is None else {what: self.model.rows[at][what]
-                                      for what in (*MARKS, "edited")}
+        """A photo's marks by its path, and whether it is `edited`; empty if the library does
+        not have it. (Any of its photos, on show in the grid or not: see markPhoto.)"""
+        photo = self.known.get(path)
+        return {} if photo is None else {what: photo[what] for what in (*MARKS, "edited")}
 
     def _said(self, path: str) -> dict | None:
         """What the neural denoiser says of that file (dng.made_here), read once."""
@@ -1154,8 +1367,7 @@ class Library(QObject):
         the catalog), not by their names."""
         if not (of and self.denoised(path)):
             return False
-        at = self.model.pathed.get(of)
-        original = self.model.rows[at] if at is not None else self._loose(of)
+        original = self.known.get(of) or self._loose(of)
         return bool(original) and self._said(path).get("of") == original["key"]
 
     @Slot(result="QVariantList")

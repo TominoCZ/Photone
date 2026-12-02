@@ -10,7 +10,7 @@ where there is one and by pip otherwise. Nothing is compiled: Windows' own Pytho
 Windows wheels of the packages, at the versions in uv.lock, are laid out beside the program.
 
     bin/Photone.exe          starts it (photos dropped on it are opened)
-    bin/Photone-console.bat  the same with a console, to read what it says when it will not start
+    bin/Photone-console.bat  the same with a console, and all it says (crashes too) in %TEMP%\\photone-log.txt
     bin/python/              Python for Windows (the "embeddable" one)
     bin/lib/                 PySide6 (Qt), rawpy, numpy, ONNX Runtime (its DirectML build)
     bin/photone/             the program
@@ -118,9 +118,18 @@ def main() -> None:
     shutil.copytree(HERE / "photone", OUT / "photone", ignore=shutil.ignore_patterns("__pycache__"))
     # Photone.exe starts it (scripts/launcher: built once, kept in the repository). The .bat
     # does the same through python.exe, with a console that stays: for when it will not start.
+    # It writes all Photone says to photone-log.txt in the temporary folder (not beside it:
+    # installed, it is in Program Files, where the user cannot write): Python's stack when a
+    # process crashes, the decoding workers' too (-X faulthandler: the workers get the -X
+    # options, but not PYTHONFAULTHANDLER, which python._pth makes Python ignore), and the
+    # graphics card and API Qt picked (QSG_INFO).
     shutil.copy(HERE / "scripts" / "launcher" / "Photone.exe", OUT)
     (OUT / "Photone-console.bat").write_text(
-        '@echo off\n"%~dp0python\\python.exe" -X utf8 -m photone %*\npause\n', newline="\r\n")
+        '@echo off\nset QSG_INFO=1\nset LOG="%TEMP%\\photone-log.txt"\n'
+        'echo Photone is running. What it says goes to %LOG%\n'
+        '"%~dp0python\\python.exe" -X utf8 -X faulthandler -u -m photone %* > %LOG% 2>&1\n'
+        'echo Photone ended (exit code %ERRORLEVEL%). The log:\ntype %LOG%\npause\n',
+        newline="\r\n")
     size = sum(file.stat().st_size for file in OUT.rglob("*") if file.is_file())
     print(f"Built {OUT} ({size / 2 ** 20:.0f} MB). On Windows, start Photone.exe in it.")
 

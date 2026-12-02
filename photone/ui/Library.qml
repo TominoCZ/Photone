@@ -225,16 +225,6 @@ Rectangle {
                 text: root.filter.stars > 0 ? "★ " + root.filter.stars + (root.filter.stars < 5 ? "+" : "") : "★ any"
                 onPressed: library.setFilter("stars", (root.filter.stars + 1) % 6)
             }
-            Repeater {
-                model: 5
-                Chip {
-                    required property int index
-                    objectName: "filter:label" + (index + 1); width: 26; on: root.filter.label === index + 1
-                    Accessible.name: "Only photos with color " + (index + 1)
-                    onPressed: library.setFilter("label", on ? 0 : index + 1)
-                    Rectangle { anchors.centerIn: parent; width: 10; height: 10; radius: 5; color: root.labels[parent.index] }
-                }
-            }
             Chip {
                 objectName: "filter:rejected"; text: "Rejected"; on: root.filter.rejected; Accessible.name: "Only rejected photos"
                 onPressed: library.setFilter("rejected", !on)

@@ -300,6 +300,26 @@ def told(kind: str, why: str = "", listed: bool = False):
     return make, after
 
 
+# The Photo card's trial designs (PHOTONE_TRIAL=about-a, -b, -c; "now" is the card as it is):
+# each on SAMPLE, whose header says all (its exposure compensation made up: it has none), and on
+# a CR3, whose header the reader does not know yet (name, date, size and folder only).
+SPARSE = Path("/datasets/samples/incoming/Canon_EOS_R6_Mark_III_IMG_4241.CR3")
+
+
+def about_card(look: str, full: bool):
+    def make() -> ui.Session:
+        os.environ["PHOTONE_TRIAL"] = "presets" + ("" if look == "now" else f",about-{look}")  # (read by make_view)
+        path = SAMPLE if full else SPARSE
+        return ui.Session([path]) if path.is_file() else photo()
+
+    def after(root, session) -> None:
+        os.environ["PHOTONE_TRIAL"] = "presets"
+        if full:
+            session._about = (session.photos[0], {**session.about, "bias": "+0.3 EV"})
+            session.changed.emit()
+    return make, after
+
+
 def call(item, function: str, *args):
     """A function of a QML item, as a shot's way of reaching a state that needs a gesture."""
     QMetaObject.invokeMethod(item, function, *(Q_ARG("QVariant", a) for a in args))
@@ -497,6 +517,9 @@ SHOTS = {
     "photo-small": (SMALL, photo, None),
     "photo-exposure": (BIG, photo, exposure(1.5)),
     "photo-dark": (BIG, photo, exposure(-2.25)),
+    "cards-folded": (BIG, photo, lambda root, session: (root.setProperty("unfolded", {}), QTest.qWait(200), settle())),  # every card's head (its chevron turned)
+    "photo-ab": (BIG, photo, lambda root, session: (exposure(1.5)(root, session), settle(), view_of(root).grabWindow(),
+        QTest.mouseMove(view_of(root), box(find(root, "compare:tone")).center().toPoint(), 300), settle())),  # A/B as a button
     "develop": (BIG, photo, edits({"temperature": 6400, "tint": 18, "exposure": 0.35, "contrast": 20,
                                    "brightness": -15, "highlights": -40, "shadows": 55})),
     "develop-flat": (SMALL, photo, lambda root, session: session.setEdit("profile", "flat")),
@@ -699,6 +722,8 @@ SHOTS = {
     "zoom-corner": (BIG, photo, lambda root, session: (call(stage(root), "zoomTo", 6.0, 40.0, 40.0),
                                                        call(stage(root), "panBy", -4000.0, -4000.0))),
     "zoom-out": (SMALL, photo, lambda root, session: call(stage(root), "zoomTo", 0.5, 300.0, 200.0)),
+    **{f"about-{look}-{kind}": (BIG, *about_card(look, kind == "full"))
+       for look in ("now", "a", "b", "c") for kind in ("full", "sparse")},
 }
 
 warnings: list[str] = []
@@ -3676,7 +3701,7 @@ def audit_menu() -> list[str]:
 def audit_look() -> list[str]:
     """A look copied from one photo and laid on others, with a real mouse and keys: from the
     menu in the library onto those selected, each in the catalog as a step of its own; by
-    Ctrl+Shift+V onto the open photo as one step of undo, its frame and masks left alone."""
+    Ctrl+V onto the open photo as one step of undo and redo, its frame and masks left alone."""
     shown = shelf("look-audit")  # (its ninth photo has an edit: exposure 0.5)
     session = ui.Session([], catalog=shown.catalog)
     view = ui.make_view(session, shown)
@@ -3698,7 +3723,7 @@ def audit_look() -> list[str]:
         return kept.load(photo["key"], Path(photo["path"]))
 
     def keys(letter) -> None:
-        QTest.keyClick(view, letter, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        QTest.keyClick(view, letter, Qt.KeyboardModifier.ControlModifier)
         settle()
 
     source = next(n for n, photo in enumerate(shown.model.rows) if photo["edited"])
@@ -3734,11 +3759,15 @@ def audit_look() -> list[str]:
     was, at = dict(session.history.edit), session.history.at
     keys(Qt.Key.Key_V)
     faults.expect(session.history.edit == {"exposure": 0.5, "turns": 1.0, "masks": was["masks"], "crop": was["crop"]} and session.history.at == at + 1,
-                  f"Ctrl+Shift+V on the open photo gave {session.history.edit} in {session.history.at - at} steps")
+                  f"Ctrl+V on the open photo gave {session.history.edit} in {session.history.at - at} steps")
+    pasted = dict(session.history.edit)
     session.undo()
     faults.expect(session.history.edit == was, "undo does not take a pasted look back")
+    session.redo()
+    faults.expect(session.history.edit == pasted, "redo does not lay the pasted look again")
+    session.undo()
     keys(Qt.Key.Key_C)
-    faults.expect(shown.look == {"exposure": 0.5, "saturation": 140.0}, f"Ctrl+Shift+C on the open photo took {shown.look}")
+    faults.expect(shown.look == {"exposure": 0.5, "saturation": 140.0}, f"Ctrl+C on the open photo took {shown.look}")
     faults.extend(audit_layout(view))
     shown.close()
     ui.close_view(view)

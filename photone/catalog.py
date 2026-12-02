@@ -212,6 +212,10 @@ class Catalog:
                         "ALTER TABLE edits ADD COLUMN checkpoints TEXT NOT NULL DEFAULT '[]'")
                 self.db.execute("CREATE INDEX IF NOT EXISTS same_content ON edits (content)")
                 self.db.executescript(LIBRARY)
+                # Before 2026-12-01 the header of a CR3, RAF or ORF went unread (no camera, and
+                # the file's date): such rows are listed again at the next scan, marks kept.
+                self.db.execute("UPDATE photos SET changed = 0 WHERE camera = '' AND "
+                                "lower(substr(path, -4)) IN ('.cr3', '.raf', '.orf')")
                 if 0 < found < VERSION:  # (where Exposure started then: 0 before version 3)
                     start = {3: _taken_back, 4: _held_back, 5: _by_picture, 6: _by_picture,
                              7: lambda at: None}  # (0 since 7, as now: nothing to write)
