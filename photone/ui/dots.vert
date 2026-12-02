@@ -22,19 +22,35 @@ layout(std140, binding = 0) uniform buf {  // must match dots.frag exactly
     float high;
     float ink;        // 1: the dot is drawn dark and see-through: the ground the colored ones lie on
     float plus;       // 1: a + where a color was before the pins (`colors`), if its dot (`after`) is elsewhere
-    float fade;       // 1: a pin is selected: each dot shows as much as it changes that color
+    float fade;       // 0…1: a pin is selected: each dot shows as much as it changes that color
     float pinRange;   // and that pin (edit.pin_weight)
     float pinCore;
     float pinLow;
     float pinHigh;
+    float turn;       // 0…1: how far from the pin selected before (wasFrom, wasPin) to this one
     vec2 middle;      // the a, b in the middle of the item
     vec2 pinFrom;
     vec2 across;      // the item's size in pixels
+    vec2 wasFrom;
+    vec4 wasPin;      // range, core, low, high
 };
 layout(binding = 1) uniform sampler2D colors;
 layout(binding = 2) uniform sampler2D after;
 layout(binding = 3) uniform sampler2D start;
 #include "oklab.glsl"
+
+// How much a dot shows while a pin (range, core, low, high) is selected: as much as the pin
+// changes the color the dot had before the pins. edit.pin_weight (pipeline.frag pinWeight); BAND 0.05.
+float reached(vec3 was, vec2 from, vec4 pin) {
+    float w = 1.0 - smoothstep(pin.y, pin.x, distance(was.yz, from));
+    if (pin.z > 0.0) w *= smoothstep(pin.z - 0.05, pin.z + 0.05, was.x);
+    if (pin.w < 1.0) w *= 1.0 - smoothstep(pin.w - 0.05, pin.w + 0.05, was.x);
+    // What it does not change: very faint, still there (the owner's wish). (Faint: the dots
+    // lie on one another by the hundreds, and at 0.1 each they added up to near solid.
+    // The dark ground under them fades with them: the owner did not like it going sooner.)
+    w = 1.0 - cos(w * 1.5707963);  // eased in: what it changes a little is faint too (the owner's pick)
+    return mix(0.03, 1.0, w);
+}
 
 void main() {
     vec2 point = floor(qt_MultiTexCoord0 * (2.0 * count - 1.0) + 0.5);
@@ -52,16 +68,11 @@ void main() {
         shown = shown && length((now - lab.yz) / span * across.y) > 1.0;
     }
     seen = 1.0;
-    if (fade > 0.5) {  // edit.pin_weight (pipeline.frag pinWeight) of the color before the pins; BAND 0.05
+    if (fade > 0.0) {
         vec3 was = textureLod(start, (which + 0.5) / count, 0.0).xyz;
-        seen = 1.0 - smoothstep(pinCore, pinRange, distance(was.yz, pinFrom));
-        if (pinLow > 0.0) seen *= smoothstep(pinLow - 0.05, pinLow + 0.05, was.x);
-        if (pinHigh < 1.0) seen *= 1.0 - smoothstep(pinHigh - 0.05, pinHigh + 0.05, was.x);
-        // What it does not change: very faint, still there (the owner's wish). (Faint: the dots
-        // lie on one another by the hundreds, and at 0.1 each they added up to near solid.
-        // The dark ground under them fades with them: the owner did not like it going sooner.)
-        seen = 1.0 - cos(seen * 1.5707963);  // eased in: what it changes a little is faint too (the owner's pick)
-        seen = mix(0.03, 1.0, seen);
+        seen = reached(was, pinFrom, vec4(pinRange, pinCore, pinLow, pinHigh));
+        if (turn < 1.0) seen = mix(reached(was, wasFrom, wasPin), seen, turn);  // from the pin selected before
+        seen = mix(1.0, seen, fade);  // (fade: gliding in as the pin is selected)
     }
     vec3 c = clamp(TO_SRGB * fromRoots(LAB_TO_ROOTS * lab), 0.0, 1.0);
     color = linearOut > 0.5 ? c : encode(c);

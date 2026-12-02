@@ -26,9 +26,12 @@ layout(std140, binding = 0) uniform buf {  // must match dots.vert exactly
     float pinCore;
     float pinLow;
     float pinHigh;
+    float turn;
     vec2 middle;
     vec2 pinFrom;
     vec2 across;
+    vec2 wasFrom;
+    vec4 wasPin;
 };
 layout(binding = 1) uniform sampler2D colors;
 

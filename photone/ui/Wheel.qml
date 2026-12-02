@@ -50,7 +50,7 @@ Rectangle {
     property real glide: 1
     NumberAnimation { id: zooming; target: root; property: "glide"; from: 0; to: 1; duration: 85; easing.type: Easing.OutCubic; onFinished: root.step(1, true) }
     function still() { zooming.stop(); going = null }
-    function land() { if (zooming.running) zooming.complete() }   // (for the audits: there at once)
+    function land() { if (zooming.running) zooming.complete(); crosses.land(); ink.land(); spots.land(); landLit() }   // (for the audits: there at once)
     function step(t, last) {
         const g = going
         if (!g) return
@@ -126,10 +126,29 @@ Rectangle {
         plot.requestPaint()
     }
     onMaskChanged: { deselect(); plot.requestPaint() }
-    onPinsChanged: { if (selected >= pins.length || (selected >= 0 && !ours(pins[selected]))) selected = -1; plot.requestPaint() }
+    onPinsChanged: { if (selected >= pins.length || (selected >= 0 && !ours(pins[selected]))) selected = -1; if (lit.length !== pins.length) landLit(); plot.requestPaint() }
     onSelectedChanged: plot.requestPaint()
     onFreshChanged: plot.requestPaint()
     function colorAt(x, y) { return [middle.x + (x - width / 2) / unit * span, middle.y - (y - height / 2) / unit * span] }
+    // A pin is faint until the pointer is on it or it is the one worked on, and glides between
+    // the two (the owner's wish): `lit` is how far each has come, 0…1.
+    property int over: -1
+    property var lit: []
+    function litFor(i) { return i === selected || i === over ? 1 : 0 }
+    function landLit() { lit = pins.map((pin, i) => litFor(i)); plot.requestPaint() }
+    HoverHandler {
+        function look() { const found = hovered ? root.hit(point.position.x, point.position.y) : null; root.over = found && found.what === "to" ? found.pin : -1 }
+        onPointChanged: look()
+        onHoveredChanged: look()
+    }
+    FrameAnimation {
+        running: root.visible && root.lit.some((level, i) => level !== root.litFor(i))
+        onTriggered: {
+            const by = frameTime / 0.14
+            root.lit = root.lit.map((level, i) => { const to = root.litFor(i); return to > level ? Math.min(to, level + by) : Math.max(to, level - by) })
+            plot.requestPaint()
+        }
+    }
     function hit(x, y) {   // what of a pin is under that point: { what, pin }, or nothing
         const near = (color, reach) => Math.hypot(px(color[0]) - x, py(color[1]) - y) < reach
         for (let i = pins.length - 1; i >= 0; i--) if (here(pins[i], i) && near(pins[i].to, 10)) return { what: "to", pin: i }
@@ -285,9 +304,40 @@ Rectangle {
         property real plus: 0
         // While a pin is selected, each dot shows as much as that pin changes its color, and
         // one it does not change not at all (the owner: "based on the scale of effect").
-        readonly property var pin: root.selected >= 0 && root.selected < root.pins.length ? root.pins[root.selected] : null
+        // Selecting one does not snap: the dots fade to it, and from one pin straight to another
+        // (`turn`, from what the pin before reached). `held` is the pin they are drawn for. (A
+        // pin made or removed: at once, the numbers of the others have changed.)
+        id: dots
+        readonly property int wanted: root.selected
+        readonly property int many: root.pins.length
+        property int held: -1
+        property real level: 0
+        NumberAnimation {
+            id: fading; target: dots; property: "level"; duration: 160; easing.type: Easing.OutCubic
+            onFinished: if (dots.held !== dots.wanted) { dots.held = dots.wanted; dots.aim() }
+        }
+        function aim() {
+            fading.stop()
+            fading.to = held >= 0 && held === wanted ? 1 : 0
+            if (level !== fading.to) fading.start()
+        }
+        property real turn: 1
+        property point wasFrom
+        property vector4d wasPin
+        NumberAnimation { id: turning; target: dots; property: "turn"; from: 0; to: 1; duration: 160; easing.type: Easing.OutCubic }
+        function land() { fading.stop(); turning.stop(); turn = 1; held = wanted; level = held >= 0 ? 1 : 0 }   // (for the audits)
+        onWantedChanged: {
+            if (level > 0 && pin && wanted >= 0 && wanted !== held) {
+                wasFrom = pinFrom; wasPin = Qt.vector4d(pinRange, pinCore, pinLow, pinHigh)
+                held = wanted
+                turning.restart()
+            } else if (level === 0 || !pin) held = wanted
+            aim()
+        }
+        onManyChanged: Qt.callLater(function() { if (dots.level > 0) dots.land(); else { dots.held = dots.wanted; dots.aim() } })
+        readonly property var pin: held >= 0 && held < root.pins.length ? root.pins[held] : null
         property var start: session.panels.live ? starts : numbers   // each color before the pins
-        property real fade: pin ? 1 : 0
+        property real fade: pin ? level : 0
         property point pinFrom: pin ? Qt.point(pin.from[0], pin.from[1]) : Qt.point(0, 0)
         property real pinRange: pin ? pin.range : 0.08
         property real pinCore: pin ? Math.min(pin.range * (1 - pin.feather / 100), pin.range - 1e-4) : 0
@@ -307,9 +357,9 @@ Rectangle {
     }
     // (Drawn black into a layer that is see-through as a whole: where they lie thick, crosses
     // seen through one another each made it darker, and the thickest were a black blot.)
-    Dots { objectName: "wheel-crosses"; plus: 1; colors: starts; radius: 2.5; layer.enabled: true; opacity: 0.45 }
-    Dots { objectName: "wheel-ink"; ink: 1; radius: 4.6 }   // the dark ground under them: their outline
-    Dots { objectName: "wheel-dots" }
+    Dots { id: crosses; objectName: "wheel-crosses"; plus: 1; colors: starts; radius: 2.5; layer.enabled: true; opacity: 0.45 }
+    Dots { id: ink; objectName: "wheel-ink"; ink: 1; radius: 4.6 }   // the dark ground under them: their outline
+    Dots { id: spots; objectName: "wheel-dots" }
     Canvas {   // what lies over them: the rings' numbers, the pins, the cross. Little, and drawn at once.
         id: plot
         objectName: "wheel-plot"
@@ -339,8 +389,7 @@ Rectangle {
             if (root.fresh) marks.push({ from: root.fresh.from, to: root.fresh.from, range: root.newRange(), feather: 70, fresh: true })
             for (let i = 0; i < marks.length; i++) {
                 const pin = marks[i], on = pin.fresh || i === root.selected
-                // While one is worked on the others are faint, so it is plain which it is (the owner's wish).
-                ctx.globalAlpha = on || (root.selected < 0 && !root.fresh) ? 1 : 0.35
+                ctx.globalAlpha = pin.fresh ? 1 : 0.35 + 0.65 * (root.lit[i] ?? root.litFor(i))
                 const fx = root.px(pin.from[0]), fy = root.py(pin.from[1]), tx = root.px(pin.to[0]), ty = root.py(pin.to[1])
                 if (!pin.fresh && !root.here(pin, i)) { ring(pin.to, 3.5, dark, 3, []); ring(pin.to, 3.5, Qt.rgba(1, 1, 1, 0.55), 1.2, []); continue }
                 if (on) {

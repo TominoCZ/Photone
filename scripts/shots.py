@@ -1785,6 +1785,26 @@ def audit_pins() -> list[str]:
     faults.expect(not plain(wheel.property("fresh")) and wheel.property("selected") == -1, "Escape does not let go of the mark")
     tap(view, at(*to))
     faults.expect(wheel.property("selected") == 0 and pins()[:1] == [now], "a click on a pin does not take it up, or changes it")
+    # The dots do not snap to the pin taken up: they fade to it.
+    spots = find(root, "wheel-dots")
+    wheel.setProperty("selected", -1)
+    settle()
+    faults.expect(spots.property("fade") == 0, f"with no pin taken up the dots are faded for one: {spots.property('fade')}")
+    wheel.setProperty("selected", 0)
+    QCoreApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
+    faults.expect(spots.property("fade") < 1, "the dots snap to the pin taken up")
+    faults.expect(wait(lambda: spots.property("fade") == 1, 2000), "the dots never arrive at the pin taken up")
+    # A pin not worked on is faint, and comes up as the pointer lies on it.
+    wheel.setProperty("selected", -1)
+    QTest.mouseMove(view, at(*to) + QPoint(60, 60), 50)
+    settle()
+    lit = lambda: plain(wheel.property("lit"))
+    faults.expect(lit() == [0], f"a pin neither worked on nor under the pointer is not faint: {lit()}")
+    QTest.mouseMove(view, at(*to), 50)
+    faults.expect(wait(lambda: wheel.property("over") == 0, 2000) and lit()[0] < 1, f"the pin under the pointer is not seen to be, or snaps: {lit()}")
+    faults.expect(wait(lambda: lit() == [1], 2000), "the pin under the pointer never comes up")
+    wheel.setProperty("selected", 0)
+    settle()
     key(Qt.Key.Key_Delete)
     faults.expect(pins() == [], "Delete does not remove the pin")
     session.undo()
@@ -1835,6 +1855,14 @@ def audit_pins() -> list[str]:
     last = pins()[-1] if len(pins()) == 2 else {}
     faults.expect(last and near(last["to"], (-0.08, 0.02)) and last["to"] == last["from"] and last["range"] > 0.08 * 1.1 and wheel.property("selected") == 1,
                   f"the mouse wheel on a color just marked does not make it a pin with a wider range: {pins()[1:]}")
+    # From one pin to another the dots go straight: they are not all shown in between.
+    settle()
+    wheel.setProperty("selected", 0)
+    QCoreApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
+    faults.expect(spots.property("fade") == 1 and spots.property("turn") < 1, f"from one pin to another the dots are shown whole first, or snap: fade {spots.property('fade')}, turn {spots.property('turn')}")
+    faults.expect(wait(lambda: spots.property("turn") == 1, 2000) and spots.property("held") == 0, "the dots never arrive at the other pin")
+    wheel.setProperty("selected", 1)
+    settle()
     # A pin made for other tones than the wheel is showing is not taken hold of there.
     session.setRange("highlights")
     settle()
