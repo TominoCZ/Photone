@@ -219,6 +219,30 @@ def lose(*rows: int) -> None:
     shown.changed.emit()
 
 
+def sample_wheel() -> ui.Session:
+    """SAMPLE, or the chart where it is not."""
+    return ui.Session([SAMPLE]) if SAMPLE.is_file() else photo()
+
+
+def moved_pin(root, session, two: bool) -> None:
+    """In After, a pin selected that moves the middle of the photo's colors; `two`: and
+    another pin, not selected."""
+    show(root, "")
+    settle()
+    counted(root.window(), session)
+    session.setPanel("live", True)
+    a, b = middle(session)
+    other = [{"from": [a - 0.03, b + 0.04], "to": [a - 0.06, b + 0.02], "range": 0.03}] if two else []
+    session.setEdit("pins", [{"from": [a, b], "to": [a + 0.07, b - 0.05], "range": 0.04}, *other])
+    find(root, "wheel").setProperty("selected", 0)
+
+
+def middle(session) -> list[float]:
+    """The middle of the photo's colors on the wheel (a, b)."""
+    box = session.cloud["box"]
+    return [(box[0] + box[1]) / 2, (box[2] + box[3]) / 2]
+
+
 def stage(root):
     return root.findChild(QObject, "box:stage")
 
@@ -513,6 +537,11 @@ SHOTS = {
         session.setEdit("pins", [{"from": [-0.09, 0.08], "to": [-0.03, 0.12], "range": 0.07},
                                  {"from": [0.1, -0.04], "to": [0.13, -0.1], "mode": "rotate"}]),
         find(root, "wheel").setProperty("selected", 1))),
+    # The same on a real photo: a + under the dots where each moved color started; "-two",
+    # with a second pin, not selected: the dots show as much as the selected one changes
+    # them, and the other pin is faint.
+    "pins-after-photo": (BIG, sample_wheel, lambda root, session: moved_pin(root, session, False)),
+    "pins-after-photo-two": (BIG, sample_wheel, lambda root, session: moved_pin(root, session, True)),
     "saturation": (SMALL, photo, edits({"saturation": 140.0}, tool="saturation")),
     "eq": (BIG, photo, edits({"eq": [{"hue": 140, "gain": 160, "width": 45}, {"hue": 250, "gain": 40, "width": 30},
                                      {"hue": 20, "gain": 120, "width": 70}]}, tool="eq")),
@@ -1369,6 +1398,31 @@ def audit_wheel_data() -> list[str]:
     after = [float(v[int(0.62 * 255), int(0.2 * 255)]) for v in session._after]  # lightness, a, b
     faults.expect(np.abs(np.array(after) - seen).max() < 0.02, f"after the pins the wheel is told {np.round(after, 3)}, the photo shows {np.round(seen, 3)}")
     faults.expect(session.panels["live"] and not np.allclose(session.cloud["box"], was, atol=1e-3), "After does not show the dots as the pins left them")
+
+    def crossed() -> int:
+        """How many pixels of the wheel the crosses (where moved colors started) draw on."""
+        rect = box(find(root, "wheel")).toRect()
+        layers = [find(root, name) for name in ("wheel-dots", "wheel-ink", "wheel-crosses")]
+        seen, was = [], [layer.property("opacity") for layer in layers]
+        for shown in (was[2], 0.0):  # (opacity, not visible: that is bound to After)
+            for i, layer in enumerate(layers):
+                layer.setProperty("opacity", shown if i == 2 else 0.0)
+            QCoreApplication.processEvents()
+            seen.append(export.bytes_of(view.grabWindow().copy(rect)).astype(int))
+        for layer, opacity in zip(layers, was):
+            layer.setProperty("opacity", opacity)
+        drawn, bare = seen
+        return int((np.abs(drawn - bare).max(axis=2) > 8).sum())
+
+    moved = crossed()
+    faults.expect(moved > 50, f"After with a pin, the crosses where its colors started cover only {moved} pixels")
+    graded = {key: session.edit[key] for key in ("pins", "saturation")}
+    session.setEdits({"pins": [], "saturation": 100.0})  # (Before is before all of the grade)
+    settle()
+    still = crossed()
+    faults.expect(still == 0, f"After with nothing graded there are crosses ({still} pixels), though no color moved")
+    session.setEdits(graded)
+    settle()
     click(view, find(root, "wheel-before"))
     faults.expect(np.allclose(session.cloud["box"], was, atol=1e-4), "Before does not bring the photo's own colors back")
     session.resetAll()
@@ -1489,7 +1543,7 @@ def audit_dots_place() -> list[str]:
         settle()
         faults.expect(counted(view, session), "the photo's colors are never counted")
         a, b, _ = session.colorAt(0.5, 0.5)
-        span = wheel.property("whole") / 24
+        span = wheel.property("whole") / 64  # (the closest the wheel zooms: Wheel.zoomAt)
         wheel.setProperty("span", span)
         wheel.setProperty("middle", QPointF(a - 0.21 * span, b + 0.13 * span))
         settle()
@@ -1663,18 +1717,21 @@ def audit_pins() -> list[str]:
         settle()
 
     tap(view, at(0.05, 0.10))
-    fresh = plain(wheel.property("fresh"))
-    faults.expect(fresh and near(fresh["from"], (0.05, 0.10)), f"a click on the wheel does not mark that color: {fresh}")
-    faults.expect(pins() == [] and not session.canUndo, f"a click on the wheel changed the photo: {pins()}")
-    drag(view, at(0.05, 0.10), QPoint(40, -30))
+    faults.expect(pins() == [] and not plain(wheel.property("fresh")) and not session.canUndo,
+                  f"a single click on the wheel left a pin or a mark: {pins()}")
+    double_click(view, at(0.05, 0.10))
     made = pins()
-    faults.expect(len(made) == 1 and near(made[0]["from"], (0.05, 0.10)) and near(made[0]["to"], (0.05 + 40 / per, 0.10 + 30 / per)),
-                  f"dragging the mark by 40, -30 px gave {made}")
+    faults.expect(len(made) == 1 and near(made[0]["from"], (0.05, 0.10)) and made[0]["to"] == made[0]["from"],
+                  f"a double click on the wheel does not make a pin there: {made}")
     faults.expect(wheel.property("selected") == 0 and not plain(wheel.property("fresh")), "the new pin is not the one being worked on")
-    faults.expect(session.uniforms["pinCount"] == 1, "the pin does not reach the picture")
     session.undo()
     faults.expect(pins() == [], "making a pin is more than one step of undo")
     session.redo()
+    drag(view, at(0.05, 0.10), QPoint(40, -30))
+    made = pins()
+    faults.expect(len(made) == 1 and near(made[0]["from"], (0.05, 0.10)) and near(made[0]["to"], (0.05 + 40 / per, 0.10 + 30 / per)),
+                  f"dragging the new pin by 40, -30 px gave {made}")
+    faults.expect(session.uniforms["pinCount"] == 1, "the pin does not reach the picture")
     to = made[0]["to"] if made else [0.1, 0.15]
     drag(view, at(*to), QPoint(-20, 10))
     faults.expect(len(pins()) == 1 and near(pins()[0]["to"], (to[0] - 20 / per, to[1] - 10 / per)) and near(pins()[0]["from"], (0.05, 0.10)),
@@ -1736,14 +1793,19 @@ def audit_pins() -> list[str]:
                   f"a right click in the middle of dragging a pin: {len(pins())} pins of {count}, the pin at {pins()[0]['to'] if pins() else None}, "
                   f"the wheel's view moved from {looked} to {wheel.property('middle')}")
     session.undo()
-    # A mark (a color clicked, no pin yet): a click and a quick second one leave it there; a
-    # double click on a mark that was there already takes it away.
+    # A double click makes a pin; a double click on it at once takes it away again.
     double_click(view, at(0.14, 0.12))
-    faults.expect(plain(wheel.property("fresh")), "a color clicked twice quickly is not marked: the second click took the mark away")
+    faults.expect(len(pins()) == 2, f"a second double click on the wheel does not make a second pin: {pins()}")
     double_click(view, at(0.14, 0.12))
-    faults.expect(not plain(wheel.property("fresh")), "a double click on a mark does not take it away")
+    faults.expect(len(pins()) == 1, f"a double click on a pin just made does not take it away: {pins()}")
+    # A mark (a color clicked on the photo, no pin yet): a double click on it takes it away.
+    call(wheel, "mark", [0.14, 0.12])
+    settle()
+    double_click(view, at(0.14, 0.12))
+    faults.expect(not plain(wheel.property("fresh")) and len(pins()) == 1, "a double click on a mark does not take it away")
     # A mark is a pin as soon as the wheel is turned on it, where it stands.
-    tap(view, at(-0.08, 0.02))
+    call(wheel, "mark", [-0.08, 0.02])
+    settle()
     turn(at(-0.08, 0.02))
     last = pins()[-1] if len(pins()) == 2 else {}
     faults.expect(last and near(last["to"], (-0.08, 0.02)) and last["to"] == last["from"] and last["range"] > 0.08 * 1.1 and wheel.property("selected") == 1,
@@ -1751,14 +1813,14 @@ def audit_pins() -> list[str]:
     # A pin made for other tones than the wheel is showing is not taken hold of there.
     session.setRange("highlights")
     settle()
-    tap(view, at(0.12, -0.06))
+    double_click(view, at(0.12, -0.06))
     drag(view, at(0.12, -0.06), QPoint(10, 10))
     session.setRange("shadows")
     settle()
     faults.expect(wheel.property("selected") == -1, "the pin of the highlights is still the one worked on when the wheel shows the shadows")
     high = pins()[-1]["to"] if len(pins()) == 3 else [0.13, -0.07]
     tap(view, at(*high))
-    faults.expect(wheel.property("selected") == -1 and plain(wheel.property("fresh")), "a pin of the highlights can be taken up while the wheel shows the shadows")
+    faults.expect(wheel.property("selected") == -1, "a pin of the highlights can be taken up while the wheel shows the shadows")
     # All tones is the overview: there every pin is at hand, whatever tones it was made for.
     session.setRange("full")
     settle()
@@ -1772,6 +1834,15 @@ def audit_pins() -> list[str]:
     whole = pins()[0]["to"]
     tap(view, at(*whole))
     faults.expect(wheel.property("selected") == -1, "a pin of All tones can be taken up while the wheel shows the midtones")
+    # Seen closely, a new pin is small enough to be all on screen.
+    session.setRange("full")
+    wheel.setProperty("span", wheel.property("whole") / 64)
+    settle()
+    count = len(pins())
+    double_click(view, box(wheel).center().toPoint())
+    small = pins()[-1]["range"] if len(pins()) == count + 1 else None
+    faults.expect(small is not None and small <= wheel.property("span") / 3 + 1e-3,
+                  f"at 64x a new pin's range is {small}, more than a third of the view ({wheel.property('span'):.4f} across)")
     ui.close_view(view)
     return faults
 
@@ -1943,7 +2014,7 @@ def audit_masks() -> list[str]:
     def spot() -> QPoint:  # a color on the wheel, wherever the wheel is just now
         return QPoint(round(box(wheel).center().x() + 0.05 * per), round(box(wheel).center().y() - 0.10 * per))
 
-    tap(view, spot())
+    double_click(view, spot())
     drag(view, spot(), QPoint(40, -30))
     pins = session.history.edit.get("pins", [])
     faults.expect(len(pins) == 1 and pins[0]["mask"] == 1, f"a pin made with the mask chosen: {pins}")
@@ -2095,10 +2166,10 @@ def audit_pin_panel() -> list[str]:
                   "with no pin taken up the panel's settings are not dimmed")
     faults.expect(find(root, "panel:pins").height() == tall and box(wheel).top() == stood,
                   f"with no pin taken up the Pin section is {find(root, 'panel:pins').height():.0f} px tall, not {tall:.0f}: the wheel moves")
-    tap(view, box(wheel).center().toPoint() + QPoint(-40, 50))
+    call(wheel, "mark", [0.02, -0.03])  # (as a click on the photo marks a color)
     view.grabWindow()
     faults.expect(len(pins()) == 1 and find(root, "pin:range").property("enabled") and box(wheel).top() == stood,
-                  f"a color marked on the wheel is not shown in the Pin section, or made a pin by itself ({len(pins())}), or moved the wheel")
+                  f"a color marked is not shown in the Pin section, or made a pin by itself ({len(pins())}), or moved the wheel")
     drag(view, box(track).center().toPoint(), QPoint(-30, 0))
     faults.expect(len(pins()) == 2 and wheel.property("selected") == 1 and pins()[1]["feather"] < 70 and pins()[1]["from"] == pins()[1]["to"],
                   f"moving Feather with a color marked does not make it a pin: {pins()[1:]}")
@@ -5441,10 +5512,11 @@ def shoot(name: str) -> list[str]:
             settle()
         if any(i.isVisible() and i.objectName().startswith("modal:") for i in items(root)):
             faults += audit_modal(view, root)  # a question is open: nothing else may respond
-        elif root.property("place") == "edit" and not name.startswith(("strip", "lens", "mark")):  # (in the library or
+        elif root.property("place") == "edit" and not name.startswith(("strip", "lens", "mark", "about", "pins-after-photo")):  # (in the library or
             # Export the photo is not on show; the filmstrip's shots show a photo that is no chart,
             # and the lens shots a chart that is bent and lit by its lens's figures, the watermark's one
-            # with words on it: "(lens)" and "(mark)" measure those)
+            # with words on it: "(lens)" and "(mark)" measure those; the Photo card's and the wheel's
+            # crosses', real photos)
             faults += (audit_develop(view, root, session) + audit_view(view, root, session)
                        + audit_gestures(view, root, session))
     ON_SHELF[0] = None  # with its window, not when the next shot begins (see app.close_view)

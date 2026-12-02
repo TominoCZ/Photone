@@ -152,7 +152,7 @@ STROKES = 400   # strokes a painted mask keeps
 REACH = 2000    # places in one stroke
 PAINT = 2048    # the raster's longer side, in pixels
 STROKE = {"size": (0.001, 0.5), "feather": (0.0, 1.0)}
-PIN_RANGES = {"light": (-0.5, 0.5), "range": (0.01, 0.5), "feather": (0.0, 100.0),
+PIN_RANGES = {"light": (-0.5, 0.5), "range": (0.002, 0.5), "feather": (0.0, 100.0),
               "variance": (-100.0, 100.0), "low": (0.0, 1.0), "high": (0.0, 1.0)}
 MODES = ("offset", "rotate", "protect")
 NEUTRAL = 0.02  # a source color with less chroma than this has no hue to turn: it is offset

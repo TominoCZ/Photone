@@ -69,7 +69,7 @@ Rectangle {
     // it is on its way: two notches are two steps.)
     function zoomAt(factor, x, y) {
         const aim = going ? going.s1 : span
-        const next = Math.max(whole / 24, Math.min(whole, aim / factor))
+        const next = Math.max(whole / 64, Math.min(whole, aim / factor))
         const off = [(x - width / 2) / unit, (y - height / 2) / unit]
         zooming.stop()
         going = { s0: span, s1: next, about: [middle.x + off[0] * span, middle.y - off[1] * span], off: off }
@@ -145,6 +145,9 @@ Rectangle {
             middle = Qt.point(held(color[0]), held(color[1]))
     }
     function copies() { return pins.map(pin => Object.assign({}, pin)) }
+    // A new pin's range: the usual 0.08, or less when the view is close, so that all of it is
+    // on screen (a third of the view's height; edit.PIN_RANGES' least, 0.002, at the closest).
+    function newRange() { return Math.max(0.002, Math.min(0.08, Math.round(span / 3 * 1000) / 1000)) }
     // The mark becomes a pin, within the working range the wheel is showing: when it is
     // dragged, and as soon as anything else is done to it (the wheel turned on it, a slider
     // of the Pin section moved; the owner: "i cannot scroll to edit the range until i move it
@@ -154,7 +157,7 @@ Rectangle {
         if (!fresh) return selected
         if (pins.length >= 12) { session.say("A photo can have twelve pins. Remove one to make another."); return -1 }
         const list = copies()
-        list.push({ from: fresh.from, to: to || fresh.from, low: session.range.low, high: session.range.high, mask: mask })
+        list.push({ from: fresh.from, to: to || fresh.from, range: newRange(), low: session.range.low, high: session.range.high, mask: mask })
         session.setEdit("pins", list)
         selected = list.length - 1
         fresh = null
@@ -199,10 +202,10 @@ Rectangle {
         function onPhotoChanged() { root.framed = false; root.showAll() }
     }
     onCloudChanged: if (!framed && cloud.count) { fit(); framed = true }
-    onSpanChanged: plot.requestPaint()
-    onMiddleChanged: plot.requestPaint()
+    onSpanChanged: { guides.requestPaint(); plot.requestPaint() }
+    onMiddleChanged: { guides.requestPaint(); plot.requestPaint() }
     onProbeChanged: plot.requestPaint()
-    onWidthChanged: plot.requestPaint()
+    onWidthChanged: { guides.requestPaint(); plot.requestPaint() }
 
     ShaderEffect {
         objectName: "wheel-disc"
@@ -217,6 +220,28 @@ Rectangle {
         fragmentShader: wheelShader
         vertexShader: wheelVertex
     }
+    // Rings of equal chroma, closer together the closer the view; twelve spokes of hue. Under
+    // the dots: the owner did not like them drawn over the photo's colors.
+    readonly property real ringStep: zoom < 2.5 ? 0.08 : zoom < 5 ? 0.04 : zoom < 10 ? 0.02 : zoom < 20 ? 0.01 : zoom < 40 ? 0.005 : 0.0025
+    Canvas {
+        id: guides
+        objectName: "wheel-guides"
+        anchors.fill: parent
+        onPaint: {
+            const ctx = getContext("2d")
+            const x0 = root.px(0), y0 = root.py(0), unit = root.unit / root.span, step = root.ringStep
+            ctx.reset()
+            ctx.strokeStyle = Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.13)
+            ctx.lineWidth = 1
+            ctx.beginPath()
+            for (let r = step; r <= root.rim + 1e-6; r += step) { ctx.moveTo(x0 + r * unit, y0); ctx.arc(x0, y0, r * unit, 0, 2 * Math.PI) }
+            for (let k = 0; k < 12; k++) {
+                const c = Math.cos(k * Math.PI / 6), s = Math.sin(k * Math.PI / 6)
+                ctx.moveTo(x0 + step * unit * c, y0 - step * unit * s); ctx.lineTo(x0 + root.rim * unit * c, y0 - root.rim * unit * s)
+            }
+            ctx.stroke()
+        }
+    }
     // The photo's colors, as dots, drawn by the GPU from the photo itself at every frame
     // (dots.vert): a small render of the photo that carries each pixel's color as numbers,
     // and a mesh that puts a dot where each of those colors lies on the wheel. A slider that
@@ -227,22 +252,47 @@ Rectangle {
     property var lut: null                  // and its LUT's (PhotoView.lut), or none
     readonly property Item colors: numbers   // that render: Counts.qml counts the lightness strip from it
     readonly property int side: 127         // dots across and down: one for each pixel of that render
-    Pipeline {
-        id: numbers
-        objectName: "wheel-colors"
+    component Colors: Pipeline {
         width: root.side; height: root.side; visible: false
         source: root.picture; sharp: root.picture; useSharp: 0; painted: root.painted || root.picture; lutPicture: root.lut
         follows: root.visible; edit: follows ? session.inFrame : null
-        scope: session.panels.live ? 9 : 8   // after everything, or before the pins
         showMask: root.mask                  // inside a mask: only what the mask reaches
         peak: 1; hdrLift: 0; linearOut: 0; clipping: 0
-        layer.enabled: true; layer.format: ShaderEffectSource.RGBA16F; layer.smooth: false
+        layer.enabled: true; layer.smooth: false
+        // (Full floats: in half ones a vivid color's a and b are kept to 0.0001, and seen at
+        // the closest zoom the dots would stand in a grid of 4 px.)
+        layer.format: ShaderEffectSource.RGBA32F
+    }
+    Colors {
+        id: numbers
+        objectName: "wheel-colors"
+        scope: session.panels.live ? 9 : 8   // after everything, or before the pins
+    }
+    // In After, the colors as they were before the pins too: a + marks where each moved one
+    // started (as Before shows it), under the dots.
+    Colors {
+        id: starts
+        objectName: "wheel-starts"
+        follows: root.visible && session.panels.live
+        scope: 8
     }
     component Dots: ShaderEffect {
         anchors.fill: parent
-        visible: root.picture !== undefined && root.picture !== null && session.source !== ""
+        visible: (plus < 0.5 || session.panels.live) && root.picture !== undefined && root.picture !== null && session.source !== ""
         mesh: GridMesh { resolution: Qt.size(2 * root.side - 1, 2 * root.side - 1) }
         property var colors: numbers
+        property var after: numbers   // (crosses: where the same pixel's dot is now)
+        property real plus: 0
+        // While a pin is selected, each dot shows as much as that pin changes its color, and
+        // one it does not change not at all (the owner: "based on the scale of effect").
+        readonly property var pin: root.selected >= 0 && root.selected < root.pins.length ? root.pins[root.selected] : null
+        property var start: session.panels.live ? starts : numbers   // each color before the pins
+        property real fade: pin ? 1 : 0
+        property point pinFrom: pin ? Qt.point(pin.from[0], pin.from[1]) : Qt.point(0, 0)
+        property real pinRange: pin ? pin.range : 0.08
+        property real pinCore: pin ? Math.min(pin.range * (1 - pin.feather / 100), pin.range - 1e-4) : 0
+        property real pinLow: pin ? pin.low : 0
+        property real pinHigh: pin ? pin.high : 1
         property real linearOut: session.linearSurface ? 1 : 0
         property real count: root.side
         property real span: root.span
@@ -255,34 +305,26 @@ Rectangle {
         vertexShader: dotsVertex
         fragmentShader: dotsShader
     }
+    // (Drawn black into a layer that is see-through as a whole: where they lie thick, crosses
+    // seen through one another each made it darker, and the thickest were a black blot.)
+    Dots { objectName: "wheel-crosses"; plus: 1; colors: starts; radius: 2.5; layer.enabled: true; opacity: 0.45 }
     Dots { objectName: "wheel-ink"; ink: 1; radius: 4.6 }   // the dark ground under them: their outline
     Dots { objectName: "wheel-dots" }
-    Canvas {   // what lies over them: the rings, the pins, the cross. Little, and drawn at once.
+    Canvas {   // what lies over them: the rings' numbers, the pins, the cross. Little, and drawn at once.
         id: plot
         objectName: "wheel-plot"
         anchors.fill: parent
         onPaint: {
             const ctx = getContext("2d")
-            const x0 = root.px(0), y0 = root.py(0), unit = root.unit / root.span
+            const x0 = root.px(0), y0 = root.py(0), unit = root.unit / root.span, step = root.ringStep
             ctx.reset()
-            // Rings of equal chroma, closer together the closer the view; twelve spokes of hue.
-            const step = root.zoom < 2.5 ? 0.08 : root.zoom < 5 ? 0.04 : root.zoom < 10 ? 0.02 : 0.01
-            ctx.strokeStyle = Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.13)
-            ctx.lineWidth = 1
-            ctx.beginPath()
-            for (let r = step; r <= root.rim + 1e-6; r += step) { ctx.moveTo(x0 + r * unit, y0); ctx.arc(x0, y0, r * unit, 0, 2 * Math.PI) }
-            for (let k = 0; k < 12; k++) {
-                const c = Math.cos(k * Math.PI / 6), s = Math.sin(k * Math.PI / 6)
-                ctx.moveTo(x0 + step * unit * c, y0 - step * unit * s); ctx.lineTo(x0 + root.rim * unit * c, y0 - root.rim * unit * s)
-            }
-            ctx.stroke()
-            // Their chroma, written along the line from the gray middle toward what is in view.
+            // The rings' chroma (guides), written along the line from the gray middle toward what is in view.
             const far = Math.hypot(root.middle.x, root.middle.y)
             const dx = far > 0.01 ? root.middle.x / far : 0, dy = far > 0.01 ? root.middle.y / far : 1
             ctx.fillStyle = Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.45)
             ctx.font = "10px sans-serif"   // (a canvas refuses a family that is not installed)
             for (let r = step; r <= root.rim + 1e-6; r += step)
-                ctx.fillText(r.toFixed(2), x0 + r * unit * dx + 4, y0 - r * unit * dy - 4)
+                ctx.fillText(r.toFixed(step < 0.01 ? 3 : 2), x0 + r * unit * dx + 4, y0 - r * unit * dy - 4)
             // The pins. Under the one being worked on: how far it reaches (dotted), and where
             // it reaches in full (fainter).
             const ring = (color, reach, stroke, wide, dash) => {
@@ -294,9 +336,11 @@ Rectangle {
                 ctx.setLineDash([])
             }
             const dark = Qt.rgba(0, 0, 0, 0.7), marks = root.pins.map(pin => pin)
-            if (root.fresh) marks.push({ from: root.fresh.from, to: root.fresh.from, range: 0.08, feather: 70, fresh: true })
+            if (root.fresh) marks.push({ from: root.fresh.from, to: root.fresh.from, range: root.newRange(), feather: 70, fresh: true })
             for (let i = 0; i < marks.length; i++) {
                 const pin = marks[i], on = pin.fresh || i === root.selected
+                // While one is worked on the others are faint, so it is plain which it is (the owner's wish).
+                ctx.globalAlpha = on || (root.selected < 0 && !root.fresh) ? 1 : 0.35
                 const fx = root.px(pin.from[0]), fy = root.py(pin.from[1]), tx = root.px(pin.to[0]), ty = root.py(pin.to[1])
                 if (!pin.fresh && !root.here(pin, i)) { ring(pin.to, 3.5, dark, 3, []); ring(pin.to, 3.5, Qt.rgba(1, 1, 1, 0.55), 1.2, []); continue }
                 if (on) {
@@ -337,6 +381,7 @@ Rectangle {
                     ctx.fillText(words, lx + 6, ly + 14)
                 }
             }
+            ctx.globalAlpha = 1
             // The color under the pointer on the photo.
             if (root.probe.length === 3) {
                 const x = Math.round(root.px(root.probe[0])) + 0.5, y = Math.round(root.py(root.probe[1])) + 0.5
@@ -407,7 +452,7 @@ Rectangle {
             // (Not after a double click: that one took a pin away, and its second release
             // marked the color again on the spot; the owner: "probably a bug".)
             if (grab) { grab = null; session.commitEdit(); root.done() }
-            else if (travelled < 4 && mouse.button === Qt.LeftButton && !twice) root.mark(root.colorAt(mouse.x, mouse.y))
+            else if (travelled < 4 && mouse.button === Qt.LeftButton && !twice) root.deselect()
         }
         function takeAway(mouse) {
             const found = root.hit(mouse.x, mouse.y)
@@ -424,7 +469,11 @@ Rectangle {
             // which he saw too: "i cant double click it to remove it".)
             const found = root.hit(mouse.x, mouse.y)
             if (found && found.what === "to") root.remove(found.pin)
-            else if (found && found.what === "fresh" && wasOnMark) root.fresh = null
+            else if (found && found.what === "fresh") { if (wasOnMark) root.fresh = null }
+            else if (!found) {   // on a color: a pin there, taken up (the owner: "on double click, not a single click")
+                root.mark(root.colorAt(mouse.x, mouse.y))
+                if (root.place() >= 0) session.commitEdit()
+            }
         }
         onWheel: (wheel) => {
             if (root.yields) { wheel.accepted = false; return }
@@ -439,7 +488,7 @@ Rectangle {
             root.selected = found.pin
             if (wheel.modifiers & Qt.AltModifier) root.change(found.pin, { variance: within(pin.variance + turned / 12, -100, 100) })
             else if (wheel.modifiers & Qt.ShiftModifier) root.change(found.pin, { feather: within(pin.feather + turned / 24, 0, 100) })
-            else root.change(found.pin, { range: within(pin.range * Math.pow(1.001, turned), 0.01, 0.5) })
+            else root.change(found.pin, { range: within(pin.range * Math.pow(1.001, turned), 0.002, 0.5) })
             settled.restart()
         }
     }

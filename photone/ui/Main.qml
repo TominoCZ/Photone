@@ -1831,8 +1831,8 @@ Rectangle {
                     width: parent.width; height: 40; wrapMode: Text.WordWrap; color: Theme.faint; font.pixelSize: 12
                     text: wheel.selected >= 0 ? "Pin " + (wheel.selected + 1) + " of " + wheel.pins.length + ", works on " + wheel.tonesOf(wheel.pins[wheel.selected]) + (wheel.tonesOf(wheel.pins[wheel.selected]) === "all tones" ? "" : " only") + ". A right click or Delete takes it away."
                         : wheel.fresh ? "A new pin. Drag it on the wheel to shift that color and those near it, or set it here."
-                        : wheel.pins.length ? "No pin chosen. Click a pin on the wheel to work on it, or a color to make another."
-                                            : "No pins yet. A pin shifts one color and those near it, as far as its range. Click a color in the photo or on the wheel to place one."
+                        : wheel.pins.length ? "No pin chosen. Click a pin on the wheel to work on it, or double-click a color to make another."
+                                            : "No pins yet. A pin shifts one color and those near it, as far as its range. Click a color in the photo, or double-click one on the wheel, to place one."
                 }
                 Item {
                     width: parent.width; height: 34; enabled: pinPanel.has; opacity: enabled ? 1 : 0.35
@@ -1856,7 +1856,7 @@ Rectangle {
                         }
                     }
                 }
-                PinSlider { key: "range"; name: "Range"; from: 0.01; to: 0.5; neutral: 0.08; step: 0.005; digits: 3; logarithmic: true }
+                PinSlider { key: "range"; name: "Range"; from: 0.002; to: 0.5; neutral: 0.08; step: 0.005; digits: 3; logarithmic: true }
                 PinSlider { key: "feather"; name: "Feather"; from: 0; to: 100; neutral: 70; step: 1; digits: 0 }
                 PinSlider { key: "variance"; name: "Variance"; from: -100; to: 100; step: 1; digits: 0 }
                 PinSlider { key: "light"; name: "Lightness"; from: -0.5; to: 0.5; step: 0.01; digits: 2 }

@@ -10,6 +10,7 @@ layout(location = 1) in vec2 qt_MultiTexCoord0;
 layout(location = 0) out vec2 corner;  // within the dot: -1..1 both ways
 layout(location = 1) out vec2 which;   // which dot: whole numbers inside one, not in between
 layout(location = 2) out vec3 color;
+layout(location = 3) out float seen;  // how much it shows: less where a selected pin does not reach
 layout(std140, binding = 0) uniform buf {  // must match dots.frag exactly
     mat4 qt_Matrix;
     float qt_Opacity;
@@ -20,10 +21,19 @@ layout(std140, binding = 0) uniform buf {  // must match dots.frag exactly
     float low;        // the working range: only colors this light
     float high;
     float ink;        // 1: the dot is drawn dark and see-through: the ground the colored ones lie on
+    float plus;       // 1: a + where a color was before the pins (`colors`), if its dot (`after`) is elsewhere
+    float fade;       // 1: a pin is selected: each dot shows as much as it changes that color
+    float pinRange;   // and that pin (edit.pin_weight)
+    float pinCore;
+    float pinLow;
+    float pinHigh;
     vec2 middle;      // the a, b in the middle of the item
+    vec2 pinFrom;
     vec2 across;      // the item's size in pixels
 };
 layout(binding = 1) uniform sampler2D colors;
+layout(binding = 2) uniform sampler2D after;
+layout(binding = 3) uniform sampler2D start;
 #include "oklab.glsl"
 
 void main() {
@@ -37,7 +47,25 @@ void main() {
     // Not of the photo (beyond its frame) or not of the working range: a dot of no size.
     bool shown = texel.a > 0.5 && lab.x >= low && lab.x <= high;
     vec2 place = across * 0.5 + (lab.yz - middle) * vec2(1.0, -1.0) / span * across.y;
+    if (plus > 0.5) {  // a color that has not moved has no cross: its dot covers its start
+        vec2 now = textureLod(after, (which + 0.5) / count, 0.0).yz;
+        shown = shown && length((now - lab.yz) / span * across.y) > 1.0;
+    }
+    seen = 1.0;
+    if (fade > 0.5) {  // edit.pin_weight (pipeline.frag pinWeight) of the color before the pins; BAND 0.05
+        vec3 was = textureLod(start, (which + 0.5) / count, 0.0).xyz;
+        seen = 1.0 - smoothstep(pinCore, pinRange, distance(was.yz, pinFrom));
+        if (pinLow > 0.0) seen *= smoothstep(pinLow - 0.05, pinLow + 0.05, was.x);
+        if (pinHigh < 1.0) seen *= 1.0 - smoothstep(pinHigh - 0.05, pinHigh + 0.05, was.x);
+        // What it does not change: very faint, still there (the owner's wish). (Faint: the dots
+        // lie on one another by the hundreds, and at 0.1 each they added up to near solid.
+        // The dark ground under them fades with them: the owner did not like it going sooner.)
+        seen = 1.0 - cos(seen * 1.5707963);  // eased in: what it changes a little is faint too (the owner's pick)
+        seen = mix(0.03, 1.0, seen);
+    }
     vec3 c = clamp(TO_SRGB * fromRoots(LAB_TO_ROOTS * lab), 0.0, 1.0);
     color = linearOut > 0.5 ? c : encode(c);
+    // A + stands on the middle of a pixel, so that its lines are one pixel thick, not two half-lit.
+    if (plus > 0.5) place = floor(place) + 0.5;
     gl_Position = qt_Matrix * vec4(place + corner * (shown ? radius : 0.0), 0.0, 1.0);
 }
