@@ -44,8 +44,9 @@ MODELS = Path(__file__).parent / "models"
 # A net takes pieces of one size, which its file is made for (`_Net.piece`), and sees some
 # pixels around a pixel: each piece is given a margin more on every side than is kept of it,
 # as its file says (`neuro.margin`; MARGIN for a file that does not say, the first one's: it
-# sees 98). The older net's file (hybrid-4m-200k-768-fp16.onnx: Neuro's hybrid NAFNet, 4M, at
-# step 200,000, the owner's pick of 2026-11-23; before it nafnet-4m-v4-120k) is half precision
+# sees 98). The older net's file (hybrid-9m-200k-768-fp16.onnx: Neuro's "9M Developed v10",
+# the hybrid NAFNet 48/96/192/384 at step 200,000, 2026-12-02; before it the 4M hybrid at
+# 200k, the owner's pick of 2026-11-23, and nafnet-4m-v4-120k) is half precision
 # but for its norms' variance, at 768 px pieces (fp16_inference.md, 2026-11-21: 2 times
 # quicker than single precision at 512, and lighter on the card); single precision at 1280 px
 # took 6.3 GB, at 512 1.2 GB.
