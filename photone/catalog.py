@@ -17,9 +17,9 @@ import hashlib
 import json
 import math
 import os
-import sys
 import shutil
 import sqlite3
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

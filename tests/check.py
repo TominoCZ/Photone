@@ -3387,6 +3387,9 @@ def check_sample(path: Path) -> None:
 def main() -> None:
     # Should it ever hang: say where, and end, rather than sit there (it did once, unexplained).
     faulthandler.dump_traceback_later(180, exit=True)
+    # (macOS: its temporary folder is reached through a link, /var for /private/var, and the
+    # library names folders by where they really are.)
+    tempfile.tempdir = str(Path(tempfile.gettempdir()).resolve())
     application = QCoreApplication(sys.argv[:1])  # noqa: F841 - the session's timer wants one
     # The sessions the checks leave behind are let go when this ends, and not whenever Python
     # tidies up: that may be on a thumbnail thread, and Qt says so of every timer taken down
