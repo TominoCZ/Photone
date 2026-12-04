@@ -167,7 +167,8 @@ def born(photo: Path) -> str:
             return f"{seconds * 10**9 + int.from_bytes(buf.raw[88:92], 'little'):x}"
     except (OSError, AttributeError):
         pass  # not Linux, or an old C library
-    time_made = getattr(photo.stat(), "st_birthtime_ns", None)  # macOS, Windows, BSD
+    seen = photo.stat()  # (Windows has it in nanoseconds; macOS and BSD in seconds, as a float)
+    time_made = getattr(seen, "st_birthtime_ns", None) or int(getattr(seen, "st_birthtime", 0) * 10**9)
     return f"{time_made:x}" if time_made else ""
 
 
