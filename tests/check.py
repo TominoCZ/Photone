@@ -261,7 +261,8 @@ def check_workers() -> None:
             other = Path(folder) / "q.png"
             picture.save(str(other))
             # (On workers of its own, which give way to those that decode what is asked for.)
-            assert workers.pool.submit(os.nice, 0).result() == 0 and workers.calm.submit(os.nice, 0).result() == 10
+            quick, calm = workers.pool.submit(os.nice, 0).result(), workers.calm.submit(os.nice, 0).result()
+            assert calm == quick + 10 == os.nice(0) + 10, (os.nice(0), quick, calm)  # (not 0 and 10: a machine may start it nicer)
             workers.ahead([(path, True)], False)
             assert workers.before == {}, "told only what is worth keeping, it begins nothing"
             workers.ahead([(path, True), (other, True), (other, False)])
