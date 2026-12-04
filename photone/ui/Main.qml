@@ -706,9 +706,8 @@ Rectangle {
             // (The first card as far from the bar above as from the panel's sides: 6 px.)
             x: 16; y: 14; width: parent.width - 32; spacing: 0
             // What the photo is (the owner: "information about the photo.. metadata and file
-            // information in a neat way"): its name and when it was taken; how it was exposed,
-            // the four numbers side by side as a camera shows them; with what; how large; where.
-            // Only what the file says; nothing is labelled that reads plainly by itself.
+            // information in a neat way"): its name and when it was taken; with what; how it was
+            // exposed and how large, each number in a named tile; where. Only what the file says.
             Panel {
                 id: aboutCard
                 objectName: "panel:about"
@@ -719,58 +718,9 @@ Rectangle {
                 onHeightChanged: if (open && height > 60) leftPane.aboutHigh = height
                 readonly property var facts: session.about
                 readonly property var exposed: [facts.shutter, facts.aperture, facts.iso, facts.focal].filter(w => w)
-                readonly property string picture: session.fullWidth > 0
-                    ? session.fullWidth + " × " + session.fullHeight + "  ·  " + (session.fullWidth * session.fullHeight / 1e6).toFixed(1) + " MP" : ""
-                // Trial designs of the card, for the owner to pick from (PHOTONE_TRIAL=about-a, -b or -c;
-                // none: the card as it is).
-                readonly property string look: ["a", "b", "c"].find(l => trial.split(",").includes("about-" + l)) || ""
                 readonly property string pixels: session.fullWidth > 0 ? session.fullWidth + " × " + session.fullHeight : ""
                 readonly property string megapixels: session.fullWidth > 0 ? (session.fullWidth * session.fullHeight / 1e6).toFixed(1) + " MP" : ""
-                FontMetrics { id: aboutType; font.family: Theme.font; font.pixelSize: 13 }
-                // (a: as it is, set straight) A dark strip of words side by side, each with the room
-                // its words need and the rest shared alike, as a camera's top screen shows them.
-                component AboutStrip: Rectangle {
-                    id: strip
-                    property var words: []
-                    readonly property real spare: (width - words.reduce((sum, w) => sum + aboutType.advanceWidth(w), 0)) / Math.max(1, words.length)
-                    visible: words.length > 0
-                    width: parent.width; height: 40; radius: 6; color: Theme.bg; border { width: 1; color: Theme.line }
-                    Row {
-                        anchors.fill: parent
-                        Repeater {
-                            model: strip.words
-                            Item {
-                                required property string modelData
-                                required property int index
-                                width: aboutType.advanceWidth(modelData) + strip.spare; height: parent.height
-                                Rectangle { visible: index > 0; width: 1; height: parent.height - 16; anchors.verticalCenter: parent.verticalCenter; color: Theme.line }
-                                Label { anchors.centerIn: parent; text: modelData; color: Theme.text; font.features: { "tnum": 1 } }
-                            }
-                        }
-                    }
-                }
-                // (b) A name, then its value: what was shot, and the file.
-                component AboutRows: Column {
-                    id: rows
-                    property var pairs: []
-                    width: parent.width; spacing: 4
-                    Repeater {
-                        model: rows.pairs.filter(p => p[1])
-                        Item {
-                            required property var modelData
-                            width: rows.width; height: Math.max(20, said.height)
-                            Label { y: 2; text: modelData[0]; font.pixelSize: 12; color: Theme.dim }
-                            Label {
-                                id: said
-                                x: 88; width: parent.width - x; text: modelData[1]; color: Theme.text; font.features: { "tnum": 1 }
-                                wrapMode: modelData[0] === "Folder" ? Text.NoWrap : Text.Wrap
-                                elide: modelData[0] === "Folder" ? Text.ElideMiddle : Text.ElideNone
-                                font.pixelSize: modelData[0] === "Folder" ? 12 : 13
-                            }
-                        }
-                    }
-                }
-                // (c) A tile for each number: its name above it. Two to a row; an odd last one,
+                // A tile for each number: its name above it. Two to a row; an odd last one,
                 // the whole row.
                 component AboutTiles: Flow {
                     id: tiles
@@ -793,125 +743,8 @@ Rectangle {
                         }
                     }
                 }
-                Column {   // the card as it is
-                    visible: aboutCard.look === ""; width: parent.width
-                    Label {
-                        objectName: "about:file"
-                        width: parent.width; elide: Text.ElideMiddle
-                        text: aboutCard.facts.file || ""; color: Theme.text; font.pixelSize: 14; font.weight: Font.DemiBold
-                    }
-                    Label {
-                        width: parent.width; topPadding: 2; elide: Text.ElideRight
-                        text: aboutCard.facts.taken || ""; font.pixelSize: 12; color: Theme.dim
-                    }
-                    Item { width: 1; height: 12 }
-                    Rectangle {   // the exposure: shutter, aperture, ISO, focal length
-                        objectName: "about:exposure"
-                        visible: aboutCard.exposed.length > 0
-                        width: parent.width; height: 44; radius: 7; color: Theme.bg; border { width: 1; color: Theme.line }
-                        Row {
-                            anchors.fill: parent
-                            Repeater {
-                                model: aboutCard.exposed
-                                Item {
-                                    required property string modelData
-                                    required property int index
-                                    width: parent.width / aboutCard.exposed.length; height: parent.height
-                                    Rectangle { visible: index > 0; width: 1; height: parent.height - 16; anchors.verticalCenter: parent.verticalCenter; color: Theme.line }
-                                    Label {
-                                        anchors.centerIn: parent; text: modelData; color: Theme.text
-                                        font.pixelSize: 13; font.features: { "tnum": 1 }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Label {
-                        visible: text !== ""
-                        width: parent.width; topPadding: 6; horizontalAlignment: Text.AlignRight
-                        text: aboutCard.facts.bias ? "Exposure compensation " + aboutCard.facts.bias : ""; font.pixelSize: 11; color: Theme.dim
-                    }
-                    Item { width: 1; height: 12; visible: aboutCard.exposed.length > 0 }
-                    Label {
-                        visible: text !== ""
-                        width: parent.width; elide: Text.ElideRight
-                        text: aboutCard.facts.camera || ""; font.pixelSize: 13; color: Theme.text
-                    }
-                    Label {
-                        visible: text !== ""
-                        width: parent.width; topPadding: 2; elide: Text.ElideRight
-                        text: aboutCard.facts.lens || ""; font.pixelSize: 12; color: Theme.dim
-                    }
-                    Item { width: 1; height: 12 }
-                    Label {
-                        width: parent.width; elide: Text.ElideRight
-                        text: [aboutCard.picture, aboutCard.facts.size].filter(w => w).join("  ·  "); font.pixelSize: 12; color: Theme.dim
-                    }
-                    Label {
-                        width: parent.width; topPadding: 2; elide: Text.ElideMiddle
-                        text: aboutCard.facts.folder || ""; font.pixelSize: 11; color: Theme.faint
-                    }
-                }
-                Column {   // a: as it is, set straight: the exposure and the file each a strip
-                    visible: aboutCard.look === "a"; width: parent.width
-                    Label {
-                        width: parent.width; elide: Text.ElideMiddle
-                        text: aboutCard.facts.file || ""; color: Theme.text; font.pixelSize: 14; font.weight: Font.DemiBold
-                    }
-                    Label {
-                        width: parent.width; topPadding: 2; elide: Text.ElideRight
-                        text: aboutCard.facts.taken || ""; font.pixelSize: 12; color: Theme.dim
-                    }
-                    Item { width: 1; height: 12 }
-                    AboutStrip { words: aboutCard.exposed }
-                    Label {
-                        visible: text !== ""
-                        width: parent.width; topPadding: 6; horizontalAlignment: Text.AlignRight
-                        text: aboutCard.facts.bias ? "Exposure compensation " + aboutCard.facts.bias : ""; font.pixelSize: 12; color: Theme.dim
-                    }
-                    Item { width: 1; height: 12; visible: aboutCard.exposed.length > 0 }
-                    Label {
-                        visible: text !== ""
-                        width: parent.width; elide: Text.ElideRight
-                        text: aboutCard.facts.camera || ""; color: Theme.text
-                    }
-                    Label {
-                        visible: text !== ""
-                        width: parent.width; topPadding: 2; wrapMode: Text.Wrap
-                        text: aboutCard.facts.lens || ""; font.pixelSize: 12; color: Theme.dim
-                    }
-                    Item { width: 1; height: 12; visible: !!(aboutCard.facts.camera || aboutCard.facts.lens) }
-                    AboutStrip { words: [aboutCard.pixels, aboutCard.megapixels, aboutCard.facts.size].filter(w => w) }
-                    Label {
-                        width: parent.width; topPadding: 8; elide: Text.ElideMiddle
-                        text: aboutCard.facts.folder || ""; font.pixelSize: 12; color: Theme.faint
-                    }
-                }
-                Column {   // b: a list, each thing named
-                    visible: aboutCard.look === "b"; width: parent.width
-                    Label {
-                        width: parent.width; elide: Text.ElideMiddle
-                        text: aboutCard.facts.file || ""; color: Theme.text; font.pixelSize: 14; font.weight: Font.DemiBold
-                    }
-                    Label {
-                        width: parent.width; topPadding: 2; elide: Text.ElideRight
-                        text: aboutCard.facts.taken || ""; font.pixelSize: 12; color: Theme.dim
-                    }
-                    Item { width: 1; height: 12; visible: aboutCard.exposed.length > 0 || !!(aboutCard.facts.camera || aboutCard.facts.lens) }
-                    AboutRows {
-                        pairs: [["Camera", aboutCard.facts.camera], ["Lens", aboutCard.facts.lens],
-                                ["Exposure", [aboutCard.facts.shutter, aboutCard.facts.aperture].filter(w => w).join("  ·  ")],
-                                ["ISO", (aboutCard.facts.iso || "").replace("ISO ", "")], ["Focal length", aboutCard.facts.focal],
-                                ["Compensation", aboutCard.facts.bias]]
-                    }
-                    Item { width: 1; height: 12 }
-                    AboutRows {
-                        pairs: [["Dimensions", aboutCard.pixels], ["Resolution", aboutCard.megapixels], ["File size", aboutCard.facts.size],
-                                ["Folder", aboutCard.facts.folder]]
-                    }
-                }
-                Column {   // c: tiles, each number named
-                    visible: aboutCard.look === "c"; width: parent.width
+                Column {
+                    width: parent.width
                     Label {
                         width: parent.width; elide: Text.ElideMiddle
                         text: aboutCard.facts.file || ""; color: Theme.text; font.pixelSize: 14; font.weight: Font.DemiBold

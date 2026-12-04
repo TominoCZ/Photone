@@ -300,24 +300,15 @@ def told(kind: str, why: str = "", listed: bool = False):
     return make, after
 
 
-# The Photo card's trial designs (PHOTONE_TRIAL=about-a, -b, -c; "now" is the card as it is):
-# each on SAMPLE, whose header says all (its exposure compensation made up: it has none), and on
-# a CR3, whose header the reader does not know yet (name, date, size and folder only).
-SPARSE = Path("/datasets/samples/incoming/Canon_EOS_R6_Mark_III_IMG_4241.CR3")
+# The Photo card on a real file whose header says all, its exposure compensation too (on its own
+# row), and on one whose header says nothing but its name, date, size and folder. (The test chart
+# where those files are not at hand.)
+FULL = Path("/datasets/samples/incoming/Canon_EOS_R7_443A0157.CR3")
+SPARSE = Path("/datasets/samples/incoming/Canon_EOS_850D_IMG_1837-Denoised.dng")
 
 
-def about_card(look: str, full: bool):
-    def make() -> ui.Session:
-        os.environ["PHOTONE_TRIAL"] = "presets" + ("" if look == "now" else f",about-{look}")  # (read by make_view)
-        path = SAMPLE if full else SPARSE
-        return ui.Session([path]) if path.is_file() else photo()
-
-    def after(root, session) -> None:
-        os.environ["PHOTONE_TRIAL"] = "presets"
-        if full:
-            session._about = (session.photos[0], {**session.about, "bias": "+0.3 EV"})
-            session.changed.emit()
-    return make, after
+def about_card(path: Path):
+    return lambda: ui.Session([path]) if path.is_file() else photo()
 
 
 def call(item, function: str, *args):
@@ -722,8 +713,8 @@ SHOTS = {
     "zoom-corner": (BIG, photo, lambda root, session: (call(stage(root), "zoomTo", 6.0, 40.0, 40.0),
                                                        call(stage(root), "panBy", -4000.0, -4000.0))),
     "zoom-out": (SMALL, photo, lambda root, session: call(stage(root), "zoomTo", 0.5, 300.0, 200.0)),
-    **{f"about-{look}-{kind}": (BIG, *about_card(look, kind == "full"))
-       for look in ("now", "a", "b", "c") for kind in ("full", "sparse")},
+    "about-full": (BIG, about_card(FULL), None),
+    "about-sparse": (BIG, about_card(SPARSE), None),
 }
 
 warnings: list[str] = []
