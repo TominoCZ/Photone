@@ -17,6 +17,7 @@ import hashlib
 import json
 import math
 import os
+import sys
 import shutil
 import sqlite3
 import time
@@ -167,8 +168,12 @@ def born(photo: Path) -> str:
             return f"{seconds * 10**9 + int.from_bytes(buf.raw[88:92], 'little'):x}"
     except (OSError, AttributeError):
         pass  # not Linux, or an old C library
-    seen = photo.stat()  # (Windows has it in nanoseconds; macOS and BSD in seconds, as a float)
-    time_made = getattr(seen, "st_birthtime_ns", None) or int(getattr(seen, "st_birthtime", 0) * 10**9)
+    if sys.platform == "darwin":
+        # macOS moves a file's birth time back when its date is set to before it (seen: the
+        # macOS job), so there it is the file's number on its disk (APFS never gives one twice),
+        # which a rename or a move leaves alone and a copy does not share.
+        return f"{photo.stat().st_ino:x}"
+    time_made = getattr(photo.stat(), "st_birthtime_ns", None)  # Windows
     return f"{time_made:x}" if time_made else ""
 
 
