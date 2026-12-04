@@ -3173,11 +3173,13 @@ def check_develop_on_gpu() -> None:
     y, x = np.mgrid[0:100, 0:150]
     stripes = np.sin(0.9 * x + 0.5 * y * (y > 50)) * np.cos(0.04 * x * y / 10)
     mosaic = (512 + 3000 + 5000 * (x / 149) + 2500 * stripes).astype("<u2")
+    # (macOS: Qt's "offscreen" has no GPU there, the process ended without a word: its own, then.)
+    off = {} if sys.platform == "darwin" else {"QT_QPA_PLATFORM": "offscreen"}
     with tempfile.TemporaryDirectory() as folder:
         path = _mosaic_dng(Path(folder) / "turned.dng", mosaic, flip=6)
         done = subprocess.run([sys.executable, __file__, "--develop-on-gpu", str(path)], capture_output=True,
-                              text=True, timeout=120, check=False, env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QUICK_BACKEND": "rhi"})
-        assert done.returncode == 0 and done.stdout.startswith("ok"), done.stdout + done.stderr[-800:]
+                              text=True, timeout=120, check=False, env={**os.environ, **off, "QT_QUICK_BACKEND": "rhi"})
+        assert done.returncode == 0 and done.stdout.startswith("ok"), f"{done.returncode}: {done.stdout}{done.stderr[-800:]}"
 
 
 def develop_on_gpu(path: Path) -> None:

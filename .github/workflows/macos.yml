@@ -24,6 +24,7 @@ jobs:
           for python in "$inside"/python/cpython-*/bin/python3; do break; done
           PYTHONPATH="$inside/lib" "$python" tests/check.py
       - name: The app starts and stays up
+        if: success() || failure()  # (also when a check failed: one run then tells of both)
         run: |
           /Applications/Photone.app/Contents/MacOS/Photone > start.log 2>&1 &
           sleep 30
