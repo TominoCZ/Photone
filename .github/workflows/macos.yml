@@ -1,0 +1,34 @@
+# Photone on macOS (Apple chips): the installer run as a user runs it, then the checks with the
+# Python and the packages inside the installed app, then the app started for real.
+name: macOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [install.sh, pyproject.toml, uv.lock, "photone/**", "tests/**", .github/workflows/macos.yml]
+jobs:
+  install:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: ./install.sh
+      - name: The app is whole
+        run: |
+          plutil -lint /Applications/Photone.app/Contents/Info.plist
+          test -s /Applications/Photone.app/Contents/Resources/Photone.icns
+      - name: Checks
+        run: |
+          inside=/Applications/Photone.app/Contents/Resources
+          for python in "$inside"/python/cpython-*/bin/python3; do break; done
+          PYTHONPATH="$inside/lib" "$python" tests/check.py
+      - name: The app starts and stays up
+        run: |
+          /Applications/Photone.app/Contents/MacOS/Photone > start.log 2>&1 &
+          sleep 30
+          cat start.log
+          kill -0 $! || { echo "Photone ended by itself"; exit 1; }
+          kill $!
+      - name: Uninstall
+        run: ./install.sh --uninstall && test ! -e /Applications/Photone.app

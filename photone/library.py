@@ -962,6 +962,9 @@ class Library(QObject):
         if sys.platform == "win32" and where.is_file():
             subprocess.Popen(f'explorer /select,"{where}"')  # (Explorer's own way of it)
             return
+        if sys.platform == "darwin" and where.is_file():
+            subprocess.Popen(["open", "-R", str(where)])  # (Finder's)
+            return
         if where.is_file():
             call = QDBusMessage.createMethodCall(
                 "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",

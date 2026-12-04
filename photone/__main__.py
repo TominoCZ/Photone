@@ -52,15 +52,27 @@ def open_catalog():
 
 def begin(ui):
     """Qt's application, named, with its surface chosen."""
-    from PySide6.QtCore import QLoggingCategory
+    from PySide6.QtCore import QEvent, QLoggingCategory
     from PySide6.QtGui import QFontDatabase, QGuiApplication, QIcon
+
+    class Application(QGuiApplication):
+        """macOS hands over a file opened from Finder (a double click, "Open with") as an
+        event, not as an argument: it goes where a dropped file goes (`opened`, set in main)."""
+
+        opened = None
+
+        def event(self, event) -> bool:
+            if event.type() == QEvent.Type.FileOpen and self.opened:
+                self.opened([event.file()])
+                return True
+            return super().event(event)
 
     # Qt tells the desktop's portal the program's name, and the portal refuses: it has no
     # `photone.desktop` to go by (that comes with the install script), and started from a
     # terminal the connection already goes by the terminal's name. Nothing here depends on
     # it, so the line it printed at every start is left out. (QT_LOGGING_RULES brings it back.)
     QLoggingCategory.setFilterRules("qt.qpa.services.warning=false")
-    application = QGuiApplication(sys.argv[:1])
+    application = Application(sys.argv[:1])
     ui.choose_surface(application.platformName())  # before the window: it decides then
     application.setApplicationName("Photone")
     application.setDesktopFileName("photone")
@@ -124,7 +136,7 @@ def main() -> None:
                          hdr=True if args.hdr else None,
                          settings=settings, catalog=kept)
     session.say(trouble)
-    session.ahead = workers.ahead
+    session.ahead, application.opened = workers.ahead, session.open
     library = ui.Library(kept, settings=settings)
     # (Beside the catalog; with no catalog to write to, presets last as long as the program.)
     presets = ui.Presets(kept.path.with_name("presets.json") if kept else None)

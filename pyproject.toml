@@ -13,18 +13,19 @@ dependencies = [
     "numpy>=2.0",     # the pixel arrays rawpy returns, packed for the GPU
     # ONNX Runtime runs the neural denoiser's net (photone/denoise.py). On Linux its CUDA
     # build with NVIDIA's libraries as wheels (some 2 GB; any other card there: the processor);
-    # on Windows its DirectML build, which runs on any maker's card.
+    # on Windows its DirectML build, which runs on any maker's card; on macOS the plain one.
     "onnxruntime-gpu[cuda,cudnn]>=1.22; sys_platform == 'linux'",
     "onnxruntime-directml>=1.22; sys_platform == 'win32'",
+    "onnxruntime>=1.22; sys_platform == 'darwin'",  # macOS: Core ML, on Apple's chips
 ]
 
 [project.scripts]
 photone = "photone.__main__:main"
 
 [tool.uv]
-# The rawpy fork's wheels (Windows and Linux, x86-64), from its GitHub release
+# The rawpy fork's wheels (Windows and Linux on x86-64, macOS on arm64), from its GitHub release
 find-links = ["https://github.com/TominoCZ/rawpy/releases/expanded_assets/v0.28.0-libraw202611"]
-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'win32' and platform_machine == 'AMD64'"]
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'win32' and platform_machine == 'AMD64'", "sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [build-system]
 requires = ["hatchling"]

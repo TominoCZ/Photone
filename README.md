@@ -119,7 +119,22 @@ Desktop and in the Start menu, and cleans up after itself. Nothing needs to be i
 (Windows 10 or 11, 64-bit; Windows asks once for permission). To remove it again, use
 "Installed apps" in Windows' settings.
 
-The Windows version is new and little tested; HDR is Linux only for now.
+The Windows version is new and little tested.
+
+### macOS
+
+Open **Terminal** (in Applications, under Utilities), paste this line and press Enter:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TominoCZ/Photone/main/install.sh | bash
+```
+
+It downloads Photone with everything it needs and puts `Photone.app` in Applications, where
+Launchpad and Spotlight find it; raw files and pictures get Photone in "Open with". Nothing
+needs to be installed first (a Mac with an Apple chip, M1 or later). To remove it again, drag
+Photone from Applications to the Trash.
+
+The macOS version is new and has not been tried on a real Mac yet; HDR is Linux only for now.
 
 To only build the folder without installing: `build-windows.bat` (on Windows) or
 `./build-windows.sh` (on Linux) makes `bin/`, which runs as it is: start `Photone.exe` in it.

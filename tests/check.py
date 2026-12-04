@@ -312,8 +312,13 @@ def check_no_orphan() -> None:
         worker = int(program.stdout.readline())
         program.kill()
         program.wait()
-        for _ in range(40):
-            if not Path(f"/proc/{worker}").exists():
+        for _ in range(60):  # (macOS: the worker looks twice a second)
+            if sys.platform == "darwin":  # (no /proc there)
+                try:
+                    os.kill(worker, 0)
+                except ProcessLookupError:
+                    return
+            elif not Path(f"/proc/{worker}").exists():
                 return
             time.sleep(0.05)
         os.kill(worker, 9)

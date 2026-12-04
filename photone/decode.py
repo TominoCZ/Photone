@@ -588,15 +588,13 @@ class Workers:
             pool.shutdown(wait=False, cancel_futures=True)
 
 
-def _begin(parent: int, calm: bool = False) -> None:
-    """In the worker, first thing: end when the program that started it ends, however it ends.
-    Without this a killed Photone leaves its worker behind for good (seen). `calm`: a worker
-    that decodes ahead: it gives way to everything else, and its decoder gets a quarter of
-    the cores (a 33 MP file then takes 0.64 s where it takes 0.48 s on all sixteen: most of
-    that work is not shared out anyway, and nobody is waiting for it)."""
+def _end_with(parent: int):
+    """In a worker: end when the program `parent` ends. Returns Windows' kernel32, else None."""
     import ctypes
     import signal
+    import time
 
+    kernel = None
     if sys.platform == "win32":  # no such signal there: a thread waits for the program's end
         kernel = ctypes.windll.kernel32
         kernel.OpenProcess.restype = kernel.GetCurrentProcess.restype = ctypes.c_void_p
@@ -607,8 +605,29 @@ def _begin(parent: int, calm: bool = False) -> None:
             os._exit(0)
 
         threading.Thread(target=outlived, daemon=True).start()
-    else:
+    elif sys.platform == "linux":
         ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    else:  # macOS has neither: a thread looks twice a second whether the program is still there
+
+        def outlived() -> None:
+            while os.getppid() == parent:
+                time.sleep(0.5)
+            os._exit(0)
+
+        threading.Thread(target=outlived, daemon=True).start()
+    return kernel
+
+
+def _begin(parent: int, calm: bool = False) -> None:
+    """In the worker, first thing: end when the program that started it ends, however it ends.
+    Without this a killed Photone leaves its worker behind for good (seen). `calm`: a worker
+    that decodes ahead: it gives way to everything else, and its decoder gets a quarter of
+    the cores (a 33 MP file then takes 0.64 s where it takes 0.48 s on all sixteen: most of
+    that work is not shared out anyway, and nobody is waiting for it)."""
+    import ctypes
+    import signal
+
+    kernel = _end_with(parent)
     # Ctrl+C in the terminal reaches every process of the program; the program ends its
     # workers itself (`Workers.close`). Each of them printed a traceback of it.
     signal.signal(signal.SIGINT, signal.SIG_IGN)

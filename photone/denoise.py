@@ -436,8 +436,8 @@ def _model(path: str, _written: int) -> dict:
 
 def session(processor: bool = False, path: Path | None = None):
     """(the net of the file at `path` ready to run, what it runs on). On the GPU where ONNX
-    Runtime has a way to it (CUDA on Linux, DirectML on Windows), else on the processor, which
-    takes minutes."""
+    Runtime has a way to it (CUDA on Linux, DirectML on Windows, Core ML on macOS), else on the
+    processor, which takes minutes."""
     import onnxruntime as ort
 
     ort.set_default_logger_severity(3)
@@ -454,8 +454,11 @@ def session(processor: bool = False, path: Path | None = None):
         wanted.append("DmlExecutionProvider")
         options.enable_mem_pattern = False  # (DirectML asks for both)
         options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    if "CoreMLExecutionProvider" in have and not processor:
+        wanted.append("CoreMLExecutionProvider")
     net = ort.InferenceSession(str(path), options, providers=[*wanted, "CPUExecutionProvider"])
-    where = {"CUDAExecutionProvider": "CUDA", "DmlExecutionProvider": "DirectML"}
+    where = {"CUDAExecutionProvider": "CUDA", "DmlExecutionProvider": "DirectML",
+             "CoreMLExecutionProvider": "Core ML"}
     return net, where.get(net.get_providers()[0], "the processor")
 
 
