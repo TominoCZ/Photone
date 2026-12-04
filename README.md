@@ -134,7 +134,8 @@ Launchpad and Spotlight find it; raw files and pictures get Photone in "Open wit
 needs to be installed first (a Mac with an Apple chip, M1 or later). To remove it again, drag
 Photone from Applications to the Trash.
 
-The macOS version is new and has not been tried on a real Mac yet; HDR is Linux only for now.
+The macOS version is new: an automated test installs it, runs its checks and starts it on a
+Mac, but nobody has worked with it on one yet. HDR is Linux only for now.
 
 To only build the folder without installing: `build-windows.bat` (on Windows) or
 `./build-windows.sh` (on Linux) makes `bin/`, which runs as it is: start `Photone.exe` in it.
